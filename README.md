@@ -21,7 +21,7 @@ Requires bash and `jq`. `gh-repo-events` also needs an authenticated [`gh`](http
 
 ## Use
 
-Ask Claude to watch something ("watch this repo and wake me when Adam pushes", "watch the deploy for 30 minutes"); the skill tells it how. Under the hood:
+Ask Claude to watch something ("watch this repo and tell me when a PR comes in", "watch the deploy for 30 minutes"); the skill tells it how. Under the hood:
 
 ```bash
 quietwatch [--every SECS] [--fails N] [--for DUR] [--diff] [--once] -- CMD [ARG...]
