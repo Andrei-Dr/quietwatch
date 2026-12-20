@@ -243,7 +243,7 @@ CASE="last_check comes from GitHub's Date header"
 base
 state0
 ghfix 'api user' "$(printf 'HTTP/2.0 200 OK\r\nDate: Mon, 02 Feb 2026 03:04:05 GMT\r\nContent-Type: application/json\r\n\r\n{"login":"me"}')"
-run "$G" --repo $R --state "$ST"
+run env -u LC_ALL LC_TIME="$(foreign_locale)" "$G" --repo $R --state "$ST" # any LC_TIME
 eq "$rc" 0
 eq "$out" ""
 eq "$(js .last_check "$ST")" "2026-02-02T03:04:05Z"
