@@ -31,7 +31,7 @@ set -u
 src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
 lib=$(cd "$(dirname "$src")" && pwd)/lib
 . "$lib/qw.sh"
-. "$lib/registry.sh" # rd, is_qw, clear_stale, cmd_ls, cmd_stop
+. "$lib/registry.sh" # rd, is_qw, clear_stale, age, cmd_ls, cmd_stop
 ROOT=${QUIETWATCH_HOME:-$HOME/.claude/quietwatch}
 
 usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$src"; }
@@ -74,13 +74,22 @@ cmdline=${cmdline% }
 
 # The registry: mkdir is atomic, so exactly one watch per name holds NAME/.run.
 locked=0
+# mine: the lock still holds this watch's pid. Another starter that took it over while this one
+# was writing (its pid read empty) wins; this one exits 75 and touches nothing of the lock.
+mine() {
+  [ "$(rd "$run/pid")" = "$$" ] && return 0
+  echo "quietwatch: $name: another watch took the lock while this one started"
+  exit 75
+}
 if [ -n "$name" ] && [ $once -eq 0 ]; then
   dir=$ROOT/$name run=$dir/.run
   mkdir -p "$dir" || qw_die "cannot create $dir"
   for _ in 1 2 3; do
     mkdir "$run" 2>/dev/null && { locked=1; break; }
     pid=$(rd "$run/pid")
-    [ -n "$pid" ] || { sleep 1; pid=$(rd "$run/pid"); } # a watch that is starting up
+    # An empty .run under 5 s old is a watch starting up: wait for its pid.
+    while [ -z "$pid" ] && [ -d "$run" ] && [ "$(age "$run")" -lt 5 ]; do sleep 0.2; pid=$(rd "$run/pid"); done
+    [ -d "$run" ] || continue # its starter gave up: try mkdir again
     if is_qw "$name" "$pid" "$(rd "$run/start")"; then
       echo "quietwatch: $name is already running (pid $pid since $(rd "$run/started"))"
       exit 75
@@ -90,6 +99,7 @@ if [ -n "$name" ] && [ $once -eq 0 ]; then
   done
   [ $locked -eq 1 ] || qw_die "cannot take the lock $run"
   echo "$$" >"$run/pid"
+  mine
   pstart $$ >"$run/start"
   qw_now >"$run/started"
   printf '%s\n' "$cmdline" >"$run/cmd"
@@ -98,6 +108,7 @@ if [ -n "$name" ] && [ $once -eq 0 ]; then
   echo "$PWD" >"$run/cwd"
   [ -z "${CLAUDE_CODE_SESSION_ID-}" ] || echo "$CLAUDE_CODE_SESSION_ID" >"$run/session"
   [ -z "${CLAUDE_PID-}" ] || echo "$CLAUDE_PID" >"$run/owner_pid"
+  mine
 fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/quietwatch.XXXXXX")

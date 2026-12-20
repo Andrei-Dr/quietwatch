@@ -7,7 +7,7 @@ A named watch is registered on disk. You can list it, stop it, and pick it up ag
 `$Q/quietwatch --name NAME … -- CHECK …` registers the watch under NAME.
 
 - **Format:** NAME matches `[a-z0-9][a-z0-9._-]*` (`repo-events`, `pr-123-ci`, `api.health`). Anything else exits 64.
-- **One per name:** only one watch per name runs at a time. Starting a second prints `quietwatch: NAME is already running (pid N since <UTC>)` and exits 75. Leave the running one alone; don't start another under a new name.
+- **One per name:** only one watch per name runs at a time. Starting a second prints `quietwatch: NAME is already running (pid N since <UTC>)` and exits 75. Leave the running one alone; don't start another under a new name. A `.run` that has no pid yet counts as a watch starting up for its first 5 s, and a starter that finds another pid in its own lock right after taking it exits 75 too.
 - **`--once`** skips the registry, so you can test a watch's check while the watch runs. For a stateful check, it still writes the state like any poll.
 - **Always name a watch** that should outlive this conversation. Without `--name`, nothing records it.
 

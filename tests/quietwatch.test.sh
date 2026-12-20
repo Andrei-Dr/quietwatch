@@ -298,6 +298,34 @@ ps -p "$d2" >/dev/null && ok || bad "stop killed decoy 2"
 kill "$d1" "$d2" 2>/dev/null
 wait "$d1" "$d2" 2>/dev/null
 
+CASE="an empty .run younger than 5 s is a watch starting up: wait for its pid"
+"$T/quietwatch-decoy" --name w15 >/dev/null 2>&1 &
+d3=$!
+bg="$bg $d3"
+mkdir -p "$H/w15/.run"
+(sleep 2; echo "$d3" >"$H/w15/.run/pid") &
+bg="$bg $!"
+t0=$(date +%s)
+run "$QW" --name w15 --every 0.1 --for 0s -- true
+eq "$rc" 75
+[ "$(elapsed)" -le 4 ] && ok || bad "took $(elapsed) s"
+kill "$d3" 2>/dev/null
+wait "$d3" 2>/dev/null
+
+CASE="an empty .run is stale once it is 5 s old"
+mkdir -p "$H/w16/.run"
+touch -t 202001010000 "$H/w16/.run"
+t0=$(date +%s)
+run "$QW" --name w16 --every 0.1 --for 0s -- true
+eq "$rc" 3
+has "$err" "stale"
+[ "$(elapsed)" -le 2 ] && ok || bad "took $(elapsed) s"
+mkdir -p "$H/w17/.run"
+t0=$(date +%s)
+run "$QW" --name w17 --every 0.1 --for 0s -- true
+eq "$rc" 3
+[ "$(elapsed)" -ge 4 ] && ok || bad "took only $(elapsed) s"
+
 CASE="a stale lock is moved aside and nothing is left behind"
 ls -a "$H/w2" | grep -q stale && bad "a stale lock dir was left" || ok
 

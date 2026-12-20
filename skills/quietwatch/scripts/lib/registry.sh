@@ -81,3 +81,10 @@ cmd_stop() {
   if is_qw "$1" "$pid" "$ls"; then echo "quietwatch: $1 (pid $pid) is still running 5 s after TERM"; exit 1; fi
   echo "quietwatch: stopped $1 (pid $pid)"
 }
+
+# age PATH: seconds since PATH changed (GNU stat -c, else BSD stat -f); large when it is gone.
+age() {
+  local m
+  m=$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null) || m=0
+  echo $(($(date +%s) - ${m:-0}))
+}
