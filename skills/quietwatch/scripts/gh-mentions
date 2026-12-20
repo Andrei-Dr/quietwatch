@@ -1,5 +1,69 @@
 #!/usr/bin/env bash
-# gh-mentions: a quietwatch check. Not built yet.
-case ${1-} in -h | --help) echo "usage: gh-mentions (not built yet)"; exit 0 ;; esac
-echo "gh-mentions: not built yet" >&2
-exit 70
+# gh-mentions: a quietwatch check for GitHub notifications that ask for you, in any repo:
+# review requests, mentions, team mentions and assignments. One line each:
+#   <reason> OWNER/REPO #N: <title>
+# (the subject type, such as Discussion or Commit, instead of #N when it has no number).
+#
+# Usage: gh-mentions --state FILE [--reason R]... [--repo OWNER/REPO]... [--ack]
+#   --reason R: report these notification reasons instead of the default four
+#     (review_requested, mention, team_mention, assign). Repeatable.
+#   --repo OWNER/REPO: only notifications from these repos. Repeatable.
+#   State (JSON): {"last_check": "<UTC ISO>"}; other keys are kept. The first run
+#   initializes it silently. A poll that reports writes FILE.pending; run --ack once the
+#   lines are handled to apply it. A quiet poll writes FILE.
+# Reads notifications?participating=true since last_check: unread threads only.
+# The gh token must read notifications (a classic token with the notifications or repo
+# scope): HTTP 403 or 404 exits 1 with a message. Any other gh failure exits non-zero.
+set -euo pipefail
+src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
+lib=$(cd "$(dirname "$src")" && pwd)/lib
+. "$lib/qw.sh"
+. "$lib/github.sh"
+
+usage="usage: gh-mentions --state FILE [--reason R]... [--repo OWNER/REPO]... [--ack]"
+state="" ack=0 reasons=() repos=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --state) [ $# -ge 2 ] || qw_usage "$usage"; state=$2; shift 2 ;;
+    --reason) [ $# -ge 2 ] || qw_usage "$usage"; reasons+=("$2"); shift 2 ;;
+    --repo) [ $# -ge 2 ] || qw_usage "$usage"; repos+=("$2"); shift 2 ;;
+    --ack) ack=1; shift ;;
+    -h | --help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$src"; exit 0 ;;
+    *) qw_usage "$usage" ;;
+  esac
+done
+[ -n "$state" ] || qw_usage "$usage"
+if [ $ack -eq 1 ]; then qw_ack "$state"; exit 0; fi
+[ ${#reasons[@]} -gt 0 ] || reasons=(review_requested mention team_mention assign)
+
+start=$(qw_now) # before the API call: the next last_check
+if [ ! -s "$state" ]; then
+  jq -n --arg now "$start" '{last_check: $now}' | qw_write "$state"
+  echo "initialized $state at $start" >&2
+  exit 0
+fi
+since=$(jq -r '.last_check // empty' "$state")
+[ -n "$since" ] || qw_die "no last_check in $state (delete it to start over)"
+
+rc=0
+raw=$(gh_get --paginate "notifications?participating=true&since=$since&per_page=100") || rc=$?
+case $rc in
+  0) ;;
+  43 | 44) qw_die "GitHub refused the notifications API (HTTP $((rc - 40 + 400))): the gh token needs the notifications or repo scope (gh auth refresh -s notifications)" ;;
+  *) exit "$rc" ;;
+esac
+
+rs=$(jq -cn '$ARGS.positional' --args "${reasons[@]}")
+rp=$(jq -cn '$ARGS.positional' --args ${repos[@]+"${repos[@]}"})
+# --paginate prints one JSON array per page: slurp and add them.
+lines=$(jq -rs --argjson rs "$rs" --argjson rp "$rp" '
+  add // [] | .[]
+  | select(.reason as $r | $rs | index($r) != null)
+  | select(($rp | length) == 0 or (.repository.full_name as $f | $rp | index($f) != null))
+  | (((.subject.url // "") | capture("/(issues|pulls)/(?<n>[0-9]+)$") | .n) // null) as $n
+  | "\(.reason) \(.repository.full_name) \(if $n then "#\($n)" else .subject.type end): \(.subject.title)"' <<<"$raw")
+
+ev=0
+[ -z "$lines" ] || ev=1
+jq --arg now "$start" '.last_check = $now' "$state" | gh_save "$state" "$ev"
+[ -z "$lines" ] || printf '%s\n' "$lines"
