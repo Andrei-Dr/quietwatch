@@ -15,6 +15,7 @@
 # Exits non-zero on a gh failure.
 set -euo pipefail
 src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
+# shellcheck source-path=SCRIPTDIR source=lib/qw.sh
 . "$(cd "$(dirname "$src")" && pwd)/lib/qw.sh"
 
 usage="usage: gh-pr-checks --repo OWNER/REPO (--pr N | --ref SHA) [--required]"

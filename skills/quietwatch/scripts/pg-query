@@ -3,7 +3,9 @@
 set -euo pipefail
 src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
 here=$(cd "$(dirname "$src")" && pwd)
+# shellcheck source-path=SCRIPTDIR source=lib/qw.sh
 . "$here/lib/qw.sh"
+# shellcheck source-path=SCRIPTDIR source=lib/ops.sh
 . "$here/lib/ops.sh"
 
 usage='usage: pg-query --url-env NAME (--sql SQL | --file FILE) [--label TEXT] [--timeout SECS]
@@ -125,8 +127,7 @@ unset url userinfo auth
 [ "$urlenv" = PATH ] || unset "$urlenv"
 ops_need psql
 
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/pg-query.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT
+qw_tmp
 
 # scrubbed FILE: the first lines of FILE with the password masked.
 scrubbed() {

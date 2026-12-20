@@ -16,7 +16,9 @@
 set -euo pipefail
 src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
 lib=$(cd "$(dirname "$src")" && pwd)/lib
+# shellcheck source-path=SCRIPTDIR source=lib/qw.sh
 . "$lib/qw.sh"
+# shellcheck source-path=SCRIPTDIR source=lib/github.sh
 . "$lib/github.sh"
 
 usage="usage: gh-releases --repo OWNER/REPO... --state FILE [--prerelease] [--ack]"

@@ -31,7 +31,9 @@
 set -u
 src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
 lib=$(cd "$(dirname "$src")" && pwd)/lib
+# shellcheck source-path=SCRIPTDIR source=lib/qw.sh
 . "$lib/qw.sh"
+# shellcheck source-path=SCRIPTDIR source=lib/registry.sh
 . "$lib/registry.sh" # rd, is_qw, clear_stale, age, cmd_ls, cmd_stop
 ROOT=${QUIETWATCH_HOME:-$HOME/.claude/quietwatch}
 
@@ -114,13 +116,11 @@ fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/quietwatch.XXXXXX")
 kid="" dog="" last_line="" timed_out=0
-main=$$
-# in_main: true in the watch itself. A child killed between its fork and its trap reset runs
-# these traps too, with the same $$; it must never remove the work dir or the lock.
-in_main() { [ "${BASHPID:-$(exec sh -c 'echo "$PPID"')}" = "$main" ]; }
+# A child killed between its fork and its trap reset runs these traps too (see qw_in_main):
+# it must never remove the work dir or the lock.
 cleanup() {
   local rc=$?
-  in_main || return 0
+  qw_in_main || return 0
   set +m # no job notices ("[1]+ Terminated: 15 ...", bash 3.2) on stderr, which the wake shows
   [ -z "$kid" ] || kill -TERM -- "-$kid" 2>/dev/null
   [ -z "$dog" ] || kill -TERM -- "-$dog" 2>/dev/null

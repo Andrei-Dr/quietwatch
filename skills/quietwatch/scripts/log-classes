@@ -3,7 +3,9 @@
 set -euo pipefail
 src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
 here=$(cd "$(dirname "$src")" && pwd)
+# shellcheck source-path=SCRIPTDIR source=lib/qw.sh
 . "$here/lib/qw.sh"
+# shellcheck source-path=SCRIPTDIR source=lib/ops.sh
 . "$here/lib/ops.sh"
 
 usage='usage: log-classes --state FILE [--match ERE] [--ignore ERE]... [--timeout SECS] -- CMD [ARG...]
@@ -40,8 +42,7 @@ if [ "$ack" -eq 1 ]; then
 fi
 [ $# -gt 0 ] || qw_usage "$usage"
 
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/log-classes.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT
+qw_tmp
 
 rc=0
 ops_bounded "$timeout" "$@" </dev/null >"$tmp/log" 2>&1 || rc=$?

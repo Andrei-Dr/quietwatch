@@ -3,7 +3,9 @@
 set -euo pipefail
 src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
 here=$(cd "$(dirname "$src")" && pwd)
+# shellcheck source-path=SCRIPTDIR source=lib/qw.sh
 . "$here/lib/qw.sh"
+# shellcheck source-path=SCRIPTDIR source=lib/ops.sh
 . "$here/lib/ops.sh"
 
 usage='usage: dokploy-deploy --app APP_ID --sha SHA [--url-env NAME] [--key-env NAME]
@@ -35,8 +37,7 @@ key=$(qw_secret "$keyenv")
 ops_oneline "$key" || qw_die "the value of $keyenv contains a line break" 64
 ops_need curl jq
 
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/dokploy-deploy.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT
+qw_tmp
 
 # The URL goes in the stdin config too: a Dokploy URL with credentials must not reach argv.
 url="${base%/}/api/deployment.all?applicationId=$app"

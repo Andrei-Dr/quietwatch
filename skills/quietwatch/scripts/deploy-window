@@ -3,7 +3,9 @@
 set -euo pipefail
 src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
 here=$(cd "$(dirname "$src")" && pwd)
+# shellcheck source-path=SCRIPTDIR source=lib/qw.sh
 . "$here/lib/qw.sh"
+# shellcheck source-path=SCRIPTDIR source=lib/ops.sh
 . "$here/lib/ops.sh"
 
 usage='usage: deploy-window --snapshot FILE --label LABEL -- CHECK [ARGS] [::: CHECK [ARGS]]...
@@ -56,8 +58,7 @@ for a in "$@" :::; do
 done
 ops_need jq
 
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/deploy-window.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT
+qw_tmp
 n=0
 bases=() names=() rcs=()
 

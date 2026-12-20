@@ -3,7 +3,9 @@
 set -euo pipefail
 src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
 here=$(cd "$(dirname "$src")" && pwd)
+# shellcheck source-path=SCRIPTDIR source=lib/qw.sh
 . "$here/lib/qw.sh"
+# shellcheck source-path=SCRIPTDIR source=lib/ops.sh
 . "$here/lib/ops.sh"
 
 usage='usage: tls-expiry --host H [--port 443] [--days 14] [--servername NAME] [--timeout 10]
@@ -39,8 +41,7 @@ if [ -z "$servername" ]; then
 fi
 [ -z "$servername" ] || args+=(-servername "$servername")
 
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/tls-expiry.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT
+qw_tmp
 
 rc=0
 ops_bounded "$timeout" openssl "${args[@]}" </dev/null >"$tmp/out" 2>"$tmp/err" || rc=$?

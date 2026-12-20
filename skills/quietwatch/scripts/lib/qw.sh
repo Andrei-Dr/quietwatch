@@ -3,6 +3,21 @@
 # Portable to bash 3.2 and to both BSD and GNU tools.
 
 qw_name=${0##*/}
+qw_main=$$
+
+# qw_in_main: true in the script itself, false in a forked child. A child killed between its fork
+# and its trap reset runs the parent's traps with the same $$ (a watchdog killed right after a fast
+# command ends can be), so a cleanup trap checks this before it removes anything. It asks the
+# kernel (the PPID of a process it starts): in that window bash 5 can still report the parent's
+# pid as BASHPID.
+qw_in_main() { [ "$(exec sh -c 'echo "$PPID"')" = "$qw_main" ]; }
+
+# qw_tmp: set $tmp to a new scratch dir, removed when the script exits (by the script only).
+qw_tmp() {
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/$qw_name.XXXXXX") || qw_die "cannot create a scratch dir"
+  trap qw_tmp_clean EXIT
+}
+qw_tmp_clean() { qw_in_main || return 0; rm -rf "$tmp"; }
 
 # qw_die MSG [CODE]: print "<check>: MSG" to stderr and exit CODE (default 1).
 qw_die() {

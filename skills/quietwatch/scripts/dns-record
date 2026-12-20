@@ -3,7 +3,9 @@
 set -euo pipefail
 src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
 here=$(cd "$(dirname "$src")" && pwd)
+# shellcheck source-path=SCRIPTDIR source=lib/qw.sh
 . "$here/lib/qw.sh"
+# shellcheck source-path=SCRIPTDIR source=lib/ops.sh
 . "$here/lib/ops.sh"
 
 usage='usage: dns-record --name HOST [--type A] [--server IP] [--expect VALUE]
@@ -30,8 +32,7 @@ case $type in '' | *[!A-Z0-9]*) qw_usage "$usage" ;; esac
 case $server in [-+@]* | *[[:space:]]*) qw_usage "$usage" ;; esac
 ops_need dig
 
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/dns-record.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT
+qw_tmp
 args=(+time=3 +tries=2 +noall +comments +answer)
 [ -z "$server" ] || args+=("@$server")
 
