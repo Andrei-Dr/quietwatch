@@ -2,8 +2,17 @@
 . "$(dirname "$0")/lib.sh"
 QW=$S/quietwatch
 H=$QUIETWATCH_HOME
+# Cleanup kills only pids this file started and recorded: $bg ($! of each job) and the
+# spawner's child pid file. Never by pattern: live watchers on this machine match any.
 bg=""
-trap 'kill $bg 2>/dev/null; rm -rf "$T"' EXIT
+reap() {
+  local c
+  kill $bg 2>/dev/null
+  c=$(cat "$T/child" 2>/dev/null)
+  [ -z "$c" ] || [ "$(ps -o command= -p "$c" 2>/dev/null)" != "sleep 30" ] || kill "$c"
+  rm -rf "$T"
+}
+trap reap EXIT
 
 # $T/seq DIR: poll N prints line N of DIR/plan ("out TEXT", "quiet" or "fail").
 cat >"$T/seq" <<'EOF'
@@ -244,7 +253,8 @@ sleep 0.3
 ps -p "$(cat "$T/child")" >/dev/null 2>&1 && bad "the check's child outlived stop" || ok
 
 CASE="stop never TERMs a decoy: no --name NAME on its command line, or another start time"
-printf '#!/usr/bin/env bash\nsleep 30\n:\n' >"$T/quietwatch-decoy"
+# The decoy stays a bash process (its command line is the point) and takes its sleep with it on TERM.
+printf '#!/usr/bin/env bash\ntrap '"'"'kill "$c"; exit 0'"'"' TERM\nsleep 30 &\nc=$!\nwait "$c"\n' >"$T/quietwatch-decoy"
 chmod +x "$T/quietwatch-decoy"
 "$T/quietwatch-decoy" --state "$H/w7/state.json" >/dev/null 2>&1 &
 d1=$!
@@ -264,7 +274,7 @@ eq "$rc" 1
 ps -p "$d1" >/dev/null && ok || bad "stop killed decoy 1"
 ps -p "$d2" >/dev/null && ok || bad "stop killed decoy 2"
 [ -e "$H/w7/.run" ] && bad "the stale lock stayed" || ok
-pkill -P "$d1"; pkill -P "$d2"; kill "$d1" "$d2" 2>/dev/null
+kill "$d1" "$d2" 2>/dev/null
 wait "$d1" "$d2" 2>/dev/null
 
 CASE="a stale lock is moved aside and nothing is left behind"
