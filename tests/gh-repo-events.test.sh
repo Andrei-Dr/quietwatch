@@ -13,10 +13,10 @@ B1=$(sha 2b00001) C1=$(sha 3c00001) C2=$(sha 3c00002) D1=$(sha 9d00001) E1=$(sha
 M1=$(sha 4d00001) M2=$(sha 4d00002) M3=$(sha 4d00003) M3X=$(sha 4d0003f) M4=$(sha 4d00004) M5=$(sha 4d00005)
 R1=$(sha 5e00001) R2=$(sha 5e00002) G1=$(sha 6f00001) N1=$(sha 7a00001) X1=$(sha 8b00001)
 
-# pr N HEAD AUTHOR [HEADREF [HEADOWNER]]: one entry of `gh pr list --json`.
+# pr N HEAD AUTHOR [HEADREF [HEADOWNER [UPDATED]]]: one entry of `gh pr list --json`.
 pr() {
-  printf '{"number":%s,"headRefOid":"%s","headRefName":"%s","headRepositoryOwner":{"login":"%s"},"title":"PR %s","author":{"login":"%s"}}' \
-    "$1" "$2" "${4:-b$1}" "${5:-o}" "$1" "$3"
+  printf '{"number":%s,"headRefOid":"%s","headRefName":"%s","headRepositoryOwner":{"login":"%s"},"title":"PR %s","author":{"login":"%s"},"updatedAt":"%s"}' \
+    "$1" "$2" "${4:-b$1}" "${5:-o}" "$1" "$3" "${6:-2026-02-01T00:00:00Z}"
 }
 prs() { local IFS=,; ghfix "pr list $R" "[$*]"; }
 ref() { ghfix "api repos/$R/git/matching-refs/heads/$1" "[{\"ref\":\"refs/heads/$1\",\"object\":{\"sha\":\"$2\"}}]"; }
@@ -223,6 +223,22 @@ review comment on PR #1 by erin
 review on PR #1 by erin: APPROVED"
 rm -f "$ST.pending"
 
+CASE="reviews: only PRs updated since last_check, paginated, bot PRs included, reviewer filtered"
+base
+state0
+prs "$(pr 1 "$A1" bob feat-a)" "$(pr 2 "$B1" carol b2 o 2025-12-15T00:00:00Z)" "$(pr 4 "$D1" app/dependabot)"
+feeds 1
+ghfix "api repos/$R/pulls/4/reviews" '[
+ {"user":{"login":"erin"},"state":"APPROVED","submitted_at":"2026-02-03T00:00:00Z"},
+ {"user":{"login":"ci[bot]"},"state":"COMMENTED","submitted_at":"2026-02-03T00:00:00Z"}]'
+run "$G" --repo $R --state "$ST"
+eq "$rc" 0
+eq "$out" "review on PR #4 by erin: APPROVED"
+lacks "$(ghcalls)" "pulls/2/reviews"
+has "$(ghcalls | grep 'pulls/1/reviews')" "--paginate"
+eq "$(js '.prs | has("4")' "$ST.pending")" false
+rm -f "$ST.pending"
+
 CASE="branch names are URL-encoded in the refs and activity calls"
 base
 prs
@@ -242,7 +258,7 @@ CASE="a bot's PR is skipped and never stored; a PR you opened is stored silently
 base
 state0
 prs "$(pr 1 "$A1" bob feat-a)" "$(pr 2 "$B1" carol)" "$(pr 4 "$D1" app/dependabot)" "$(pr 5 "$E1" me)"
-feeds 1 2 5
+feeds 1 2 4 5
 run "$G" --repo $R --state "$ST"
 eq "$rc" 0
 eq "$out" ""
