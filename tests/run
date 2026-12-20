@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Run the offline suite: tests/run [FILE.test.sh ...]. Defaults to every tests/*.test.sh.
+# BASH_BIN=/bin/bash tests/run runs the suite and every script under bash 3.2.
+cd "$(dirname "$0")" || exit 1
+[ $# -gt 0 ] || set -- *.test.sh
+rc=0
+for t in "$@"; do
+  "${BASH_BIN:-bash}" "$t" || rc=1
+done
+exit $rc
