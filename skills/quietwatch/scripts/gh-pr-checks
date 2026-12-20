@@ -1,5 +1,74 @@
 #!/usr/bin/env bash
-# gh-pr-checks: a quietwatch check. Not built yet.
-case ${1-} in -h | --help) echo "usage: gh-pr-checks (not built yet)"; exit 0 ;; esac
-echo "gh-pr-checks: not built yet" >&2
-exit 70
+# gh-pr-checks: a quietwatch check for the CI checks on a PR or a commit. Quiet while any
+# check is pending, and while none has been reported yet. Once every check is done it
+# prints one line:
+#   PR #N <sha7> checks passed (k)
+#   PR #N <sha7> checks failed: NAME, NAME (k)
+# With --ref the line starts with "<sha7> checks". Cancelled and timed-out checks count as
+# failed, skipped and neutral ones as passed; k is the number of checks.
+#
+# Usage: gh-pr-checks --repo OWNER/REPO (--pr N | --ref SHA) [--required]
+#   --pr N: the checks on the PR's head, as `gh pr checks` lists them.
+#   --required: only the checks branch protection requires (with --pr only).
+#   --ref SHA: the check runs (the newest per name) and commit statuses on a commit.
+# A repo without CI never reports: bound the watch with quietwatch --for.
+# Exits non-zero on a gh failure.
+set -euo pipefail
+src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
+. "$(cd "$(dirname "$src")" && pwd)/lib/qw.sh"
+
+usage="usage: gh-pr-checks --repo OWNER/REPO (--pr N | --ref SHA) [--required]"
+repo="" pr="" ref="" required=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --repo) [ $# -ge 2 ] || qw_usage "$usage"; repo=$2; shift 2 ;;
+    --pr) [ $# -ge 2 ] || qw_usage "$usage"; pr=$2; shift 2 ;;
+    --ref) [ $# -ge 2 ] || qw_usage "$usage"; ref=$2; shift 2 ;;
+    --required) required=(--required); shift ;;
+    -h | --help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$src"; exit 0 ;;
+    *) qw_usage "$usage" ;;
+  esac
+done
+[ -n "$repo" ] && [ -n "$pr$ref" ] && { [ -z "$pr" ] || [ -z "$ref" ]; } || qw_usage "$usage"
+case $pr in *[!0-9]*) qw_usage "$usage" ;; esac
+[ -z "$ref" ] || [ ${#required[@]} -eq 0 ] ||
+  qw_die "--required needs --pr: required checks are listed by branch protection, per PR" 64
+
+# list: [{name, s}] with s one of pass, fail, pending.
+if [ -n "$pr" ]; then
+  sha=$(gh pr view "$pr" -R "$repo" --json headRefOid --jq .headRefOid)
+  label="PR #$pr ${sha:0:7}"
+  e=$(mktemp "${TMPDIR:-/tmp}/qwchecks.XXXXXX")
+  rc=0
+  # With --json, gh exits 0 whatever the checks say (8 would mean pending); no checks is exit 1.
+  raw=$(gh pr checks "$pr" -R "$repo" --json name,bucket ${required[@]+"${required[@]}"} 2>"$e") || rc=$?
+  if [ $rc -ne 0 ] && [ $rc -ne 8 ]; then
+    if grep -Eq 'no (required )?checks reported' "$e"; then rm -f "$e"; exit 0; fi
+    cat "$e" >&2
+    rm -f "$e"
+    exit "$rc"
+  fi
+  rm -f "$e"
+  list=$(jq -c 'map({name, s: (if .bucket == "pending" then "pending"
+    elif .bucket == "pass" or .bucket == "skipping" then "pass" else "fail" end)})' <<<"$raw")
+else
+  runs=$(gh api "repos/$repo/commits/$ref/check-runs?per_page=100")
+  st=$(gh api "repos/$repo/commits/$ref/status?per_page=100")
+  sha=$(jq -r .sha <<<"$st")
+  label=${sha:0:7}
+  # The combined state is "pending" when there are no statuses at all: read .statuses only.
+  list=$(jq -cn --argjson r "$runs" --argjson st "$st" '
+    ($r.check_runs | group_by(.name) | map(max_by(.id) | {name, s: (
+      if .status != "completed" then "pending"
+      elif .conclusion == "success" or .conclusion == "neutral" or .conclusion == "skipped" then "pass"
+      else "fail" end)}))
+    + ($st.statuses | map({name: .context, s: (
+      if .state == "pending" then "pending" elif .state == "success" then "pass" else "fail" end)}))')
+fi
+
+jq -r --arg l "$label" '
+  if length == 0 or any(.[]; .s == "pending") then empty
+  else ([.[] | select(.s == "fail") | .name] | unique) as $f
+    | if $f == [] then "\($l) checks passed (\(length))"
+      else "\($l) checks failed: \($f | join(", ")) (\(length))" end
+  end' <<<"$list"
