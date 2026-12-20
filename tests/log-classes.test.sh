@@ -117,3 +117,4 @@ run "$L" --state "$ST" --ack -- applog; eq "$rc" 64
 run "$L" --state "$ST" --match '(' -- applog; eq "$rc" 64
 
 finish
+run "$L" --state "$ST" --timeout 0 -- applog; eq "$rc" 64

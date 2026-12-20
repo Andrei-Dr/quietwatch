@@ -86,5 +86,6 @@ run "$X"; eq "$rc" 64
 run "$X" --host example.com --days x; eq "$rc" 64
 run "$X" --host example.com --port 0x; eq "$rc" 64
 run "$X" --host -connect; eq "$rc" 64
+run "$X" --host example.com --timeout 0; eq "$rc" 64
 
 finish

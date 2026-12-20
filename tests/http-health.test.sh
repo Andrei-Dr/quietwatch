@@ -128,6 +128,7 @@ run "$H" --url "$U" --header 'X A' --value-env API_TOKEN; eq "$rc" 64
 run "$H" --url "$U" --max-ms; eq "$rc" 64
 run "$H" --url-env NOPE_UNSET_VAR; eq "$rc" 64
 run "$H" --url "$U" --bogus; eq "$rc" 64
+run "$H" --url "$U" --timeout 0; eq "$rc" 64
 
 CASE="curl rejecting the URL is a failure, not an event"
 reset; echo 3 >"$CURL_LOG.rc"; echo "curl: (3) URL using bad/illegal format" >"$CURL_LOG.err"

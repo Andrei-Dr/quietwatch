@@ -34,7 +34,7 @@ while [ $# -gt 0 ]; do
       shift 2 ;;
     --contains) ops_val $#; [ -n "$2" ] || qw_usage "$usage"; contains=$2; shift 2 ;;
     --max-ms) ops_val $#; ops_uint "$2" || qw_usage "$usage"; max_ms=$2; shift 2 ;;
-    --timeout) ops_val $#; ops_uint "$2" || qw_usage "$usage"; timeout=$2; shift 2 ;;
+    --timeout) ops_val $#; ops_uint "$2" && [ "$2" -gt 0 ] || qw_usage "$usage"; timeout=$2; shift 2 ;;
     --header)
       ops_val $#
       case $2 in '' | *[!A-Za-z0-9_-]*) qw_usage "$usage" ;; esac

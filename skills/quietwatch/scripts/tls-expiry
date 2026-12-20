@@ -20,7 +20,7 @@ while [ $# -gt 0 ]; do
     --port) ops_val $#; ops_uint "$2" || qw_usage "$usage"; port=$2; shift 2 ;;
     --days) ops_val $#; ops_uint "$2" || qw_usage "$usage"; days=$2; shift 2 ;;
     --servername) ops_val $#; servername=$2; shift 2 ;;
-    --timeout) ops_val $#; ops_uint "$2" || qw_usage "$usage"; timeout=$2; shift 2 ;;
+    --timeout) ops_val $#; ops_uint "$2" && [ "$2" -gt 0 ] || qw_usage "$usage"; timeout=$2; shift 2 ;;
     *) qw_usage "$usage" ;;
   esac
 done

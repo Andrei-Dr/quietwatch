@@ -25,7 +25,7 @@ while [ $# -gt 0 ]; do
     --state) ops_val $#; state=$2; shift 2 ;;
     --match) ops_val $#; match=$2; shift 2 ;;
     --ignore) ops_val $#; ignores+=("$2"); shift 2 ;;
-    --timeout) ops_val $#; ops_uint "$2" || qw_usage "$usage"; timeout=$2; shift 2 ;;
+    --timeout) ops_val $#; ops_uint "$2" && [ "$2" -gt 0 ] || qw_usage "$usage"; timeout=$2; shift 2 ;;
     --ack) ack=1; shift ;;
     --) shift; break ;;
     *) qw_usage "$usage" ;;
