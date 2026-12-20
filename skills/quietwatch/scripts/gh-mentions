@@ -3,6 +3,8 @@
 # review requests, mentions, team mentions and assignments. One line each:
 #   <reason> OWNER/REPO #N: <title>
 # (the subject type, such as Discussion or Commit, instead of #N when it has no number).
+# A thread reports only while it still asks for you: a mention in new text, a review request
+# still open for you or your team, an assignment still yours (see references/github.md).
 #
 # Usage: gh-mentions --state FILE [--reason R]... [--repo OWNER/REPO]... [--ack]
 #   --reason R: report these notification reasons instead of the default four
@@ -72,11 +74,86 @@ cands=$(jq -cs --argjson rs "$rs" --argjson rp "$rp" --argjson seen "$seen" '
   | select(($rp | length) == 0 or (.repository.full_name as $f | $rp | index($f) != null))
   | {k: "\(.id):\(.updated_at)", ts: .updated_at} as $e | select($seen[$e.k] == null)
   | (((.subject.url // "") | capture("/(issues|pulls)/(?<n>[0-9]+)$") | .n) // null) as $n
-  | $e + {reason, repo: .repository.full_name, n: $n, url: .subject.url, latest: .subject.latest_comment_url,
+  | def rel: if . then sub("^https?://[^/]+/(api/v3/)?"; "") else "" end; # an API URL as a gh api path
+  $e + {reason, repo: .repository.full_name, n: ($n // ""), url: (.subject.url | rel),
+      latest: (.subject.latest_comment_url | rel),
       line: "\(.reason) \(.repository.full_name) \(if $n then "#\($n)" else .subject.type end): \(.subject.title)"}' <<<"$raw")
+
+# Confirm before waking: GitHub keeps a thread's reason after the ask is over (every later comment
+# on a thread that once mentioned you is a "mention"), so each ask is checked against the subject.
+me="" teams="" got=""
+# get ARGS...: `gh api ARGS` into $got. Returns 44 when the subject is gone (the thread is
+# absorbed), 43 when it can't be read (the thread reports, unconfirmed); other failures fail the poll.
+get() {
+  local rc=0
+  got=$(gh_get "$@") || rc=$?
+  case $rc in 0 | 43 | 44) return $rc ;; *) exit "$rc" ;; esac
+}
+# hit JSON [SINCE]: a body in JSON (objects, or pages of them) by someone else mentions @me; with
+# SINCE, only objects created or submitted at SINCE or later count.
+hit() {
+  jq -se --arg me "$me" --arg s "${2-}" '[.[] | if type == "array" then .[] else . end
+    | select(($s == "" or (.submitted_at // .created_at // "") >= $s)
+        and ((.user.login // "") | ascii_downcase) != ($me | ascii_downcase))
+    | (.body // .commit.message // "") | test("(^|[^A-Za-z0-9-])@\($me)($|[^A-Za-z0-9/-])"; "i")] | any' \
+    <<<"$1" >/dev/null
+}
+# has_login JSON FIELD: me is among the logins of the array FIELD.
+has_login() { jq -e --arg me "$me" --arg f "$2" 'any(.[$f][]?; (.login | ascii_downcase) == ($me | ascii_downcase))' <<<"$1" >/dev/null; }
+# mentioned REPO N URL LATEST: the latest comment, the subject if created since last_check, or a
+# comment or review since then (a later comment, often a bot's, can bury the mention) names @me.
+mentioned() {
+  local p=repos/$1/issues/$2 q
+  if [ -n "$4" ] && [ "$4" != "$3" ]; then
+    get "$4" || { [ $? -eq 43 ]; return; }
+    ! hit "$got" || return 0
+  fi
+  get "$3" || { [ $? -eq 43 ]; return; }
+  ! hit "$got" "$since" || return 0
+  [ -n "$2" ] || return 1
+  q="since=$since&per_page=100"
+  get --paginate "$p/comments?$q" || { [ $? -eq 43 ]; return; }
+  ! hit "$got" || return 0
+  case $3 in */pulls/*) ;; *) return 1 ;; esac
+  p=repos/$1/pulls/$2
+  get --paginate "$p/comments?$q" || { [ $? -eq 43 ]; return; }
+  ! hit "$got" || return 0
+  get --paginate "$p/reviews?per_page=100" || { [ $? -eq 43 ]; return; }
+  hit "$got" "$since"
+}
+# team_requested OWNER PR-JSON: one of my teams is among the PR's requested teams. Teams the
+# token can't list (no read:org) count as requested.
+team_requested() {
+  local want rc=0
+  want=$(jq -c --arg o "$1" '[.requested_teams[]? | "\($o)/\(.slug)" | ascii_downcase]' <<<"$2")
+  [ "$want" != "[]" ] || return 1
+  if [ -z "$teams" ]; then
+    teams=$(gh_get --paginate "user/teams?per_page=100") || rc=$?
+    case $rc in 0) ;; 43 | 44) teams=null ;; *) exit "$rc" ;; esac
+    [ "$teams" = null ] || teams=$(jq -cs '[add // [] | .[] | "\(.organization.login)/\(.slug)" | ascii_downcase]' <<<"$teams")
+  fi
+  [ "$teams" != null ] || return 0
+  jq -e --argjson w "$want" 'any(.[]; . as $t | $w | index($t) != null)' <<<"$teams" >/dev/null
+}
+# asks CANDIDATE: 0 when the thread still asks for you; 1 absorbs it silently.
+asks() {
+  local reason repo n url latest
+  IFS=$'\037' read -r reason repo n url latest <<<"$(jq -r '[.reason, .repo, .n, .url, .latest] | join("\u001f")' <<<"$1")"
+  case $reason in mention | review_requested | assign) [ -n "$url" ] || return 0 ;; *) return 0 ;; esac
+  [ -n "$me" ] || me=$(gh api user --jq .login) || exit
+  case $reason in
+    mention) mentioned "$repo" "$n" "$url" "$latest" ;;
+    review_requested)
+      get "$url" || { [ $? -eq 43 ]; return; }
+      has_login "$got" requested_reviewers || team_requested "${repo%%/*}" "$got" ;;
+    assign)
+      get "$url" || { [ $? -eq 43 ]; return; }
+      has_login "$got" assignees ;;
+  esac
+}
 lines=""
 while IFS= read -r c; do
-  [ -z "$c" ] || lines+="$(jq -r .line <<<"$c")"$'\n'
+  [ -z "$c" ] || ! asks "$c" || lines+="$(jq -r .line <<<"$c")"$'\n'
 done <<<"$cands"
 
 ev=0
