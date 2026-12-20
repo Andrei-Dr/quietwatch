@@ -11,6 +11,7 @@ Every wake pays the whole session context, so a watcher never wakes the session 
 Q="${CLAUDE_SKILL_DIR}/scripts"      # the references call this directory $Q
 $Q/quietwatch --name NAME [--every SECS] [--for DUR] [--confirm N] [--fails N] [--diff] [--once] -- CHECK [ARG...]
 $Q/quietwatch ls                       # every watch: live, orphaned, or how it last exited
+$Q/quietwatch stop NAME                # stop a live watch
 ```
 
 | exit | meaning | next step |
