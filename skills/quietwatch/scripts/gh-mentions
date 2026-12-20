@@ -119,12 +119,16 @@ seek() {
 has_login() { jqt --arg me "$me" --arg f "$2" 'any(.[$f][]?; (.login | ascii_downcase) == ($me | ascii_downcase))' <<<"$1"; }
 # mentioned REPO N URL LATEST: the latest comment, the subject if created since last_check, or a
 # comment or review since then (a later comment, often a bot's, can bury the mention) names @me.
-# A deleted comment hides nothing; a deleted subject absorbs the thread.
+# A commit has no creation time: its latest comment decides, and without one it reports
+# unconfirmed. A deleted comment hides nothing; a deleted subject absorbs the thread.
 mentioned() {
   local p=repos/$1/issues/$2 q rc=0
   if [ -n "$4" ] && [ "$4" != "$3" ]; then
     get "$4" || rc=$?
     case $rc in 0) ! hit "$got" || return 0 ;; 43) return 0 ;; esac
+    case $3 in */commits/*) [ $rc -ne 0 ]; return ;; esac
+  else
+    case $3 in */commits/*) return 0 ;; esac
   fi
   get "$3" || { [ $? -eq 43 ]; return; }
   ! hit "$got" "$since" || return 0

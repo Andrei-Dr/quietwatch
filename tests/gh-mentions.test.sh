@@ -258,6 +258,23 @@ lacks "$(ghcalls)" "repos/o/r/issues/73/comments"
 eq "$(js '.seen | length' "$ST.pending")" 3
 rm -f "$ST.pending"
 
+CASE="mention on a commit: the latest comment decides; with none, it reports unconfirmed"
+state0
+feedat "$D" "$(n mention o/s Commit commits/c1 'Names me' '' comments/91)" \
+  "$(n mention o/s Commit commits/c2 'Chatter' '' comments/92)" \
+  "$(n mention o/s Commit commits/c3 'No comment')" \
+  "$(n mention o/s Commit commits/c4 'Comment deleted' '' comments/94)"
+ghfix "api repos/o/s/comments/91" '{"body":"@me why?","user":{"login":"erin"}}'
+ghfix "api repos/o/s/comments/92" '{"body":"lgtm","user":{"login":"erin"}}'
+gh404 "api repos/o/s/comments/94"
+run "$M" --state "$ST"
+eq "$rc" 0
+eq "$out" "mention o/s Commit: Names me
+mention o/s Commit: No comment
+mention o/s Commit: Comment deleted"
+lacks "$(ghcalls)" "repos/o/s/commits/c"
+rm -f "$ST.pending"
+
 CASE="an answer that isn't JSON fails the poll instead of absorbing the thread"
 for th in "$(n assign o/r Issue issues/81 'HTML subject')" "$(n mention o/r Issue issues/82 'HTML comment' '' issues/comments/8201)"; do
   state0
