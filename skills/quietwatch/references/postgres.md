@@ -98,7 +98,7 @@ Read the rows. Fix the cause, or decide it is expected and tighten the query. Re
 
 ## Behavior verified against a real Postgres
 
-The offline tests fake psql. A check against a real server has to confirm two things:
+The offline tests fake psql. A check against a real server has to confirm three things:
 
 - `-q` suppresses the `BEGIN`, `SET` and `ROLLBACK` command tags, so a quiet query prints nothing.
 - A write fails with `cannot execute ... in a read-only transaction`, which makes the poll fail rather than report.
