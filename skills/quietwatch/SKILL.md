@@ -1,6 +1,6 @@
 ---
 name: quietwatch
-description: Watch a repo, PR, deploy, endpoint, log or DB query without waking the session until something happens. Use for any "watch", "monitor", "tell me when" or hourly-watcher request.
+description: Watch a repo, CI, mentions, releases, deploys, endpoints, certs, DNS, logs or DB queries without waking the session until something happens. Use for any "watch", "monitor" or "tell me when" request.
 ---
 
 # quietwatch

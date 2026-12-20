@@ -1,6 +1,6 @@
 {
   "name": "quietwatch",
-  "description": "Silent pollers: watch a GitHub repo, a deploy window, a health endpoint or anything you can check from a shell, without waking the session until something actually happens.",
+  "description": "Silent background watchers for Claude Code: GitHub repos, CI, mentions, releases, HTTP health, TLS expiry, DNS, Postgres queries, error logs and deploy windows. The session wakes only when something actually happens.",
   "author": {
     "name": "Andrei-Dr",
     "url": "https://github.com/Andrei-Dr"
@@ -8,5 +8,15 @@
   "homepage": "https://github.com/Andrei-Dr/quietwatch",
   "repository": "https://github.com/Andrei-Dr/quietwatch",
   "license": "MIT",
-  "keywords": ["watcher", "polling", "github", "background", "monitoring"]
+  "keywords": [
+    "watcher",
+    "polling",
+    "monitoring",
+    "github",
+    "ci",
+    "deploy",
+    "health-check",
+    "postgres",
+    "background"
+  ]
 }
