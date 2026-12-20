@@ -55,9 +55,9 @@ $Q/gh-repo-events --repo OWNER/REPO --state FILE [--branch NAME]... [--ignore LO
 - **Default branch:** it is read from the repo, so the line is `main moved to …` on a `main` repo and `trunk moved to …` on a `trunk` repo. The state key stays `main` whatever the branch is called. A wrapper that greps `^main moved` keeps working on `main` repos.
 - **Your own moves:** a moved branch or same-repo PR head is checked against the repo's activity feed. When every push and merge since the stored head is yours, the move is silent. If anyone else is in between, or the feed has not caught up yet, it reports. A PR you closed or merged is dropped silently, and so is a new PR you opened.
 - **`--branch NAME`** (repeatable): also watch that head. The first time a branch is seen it becomes a silent baseline. A branch watched before it exists is stored as `""`, so its creation reports as `NAME moved to <sha7>`.
-- **Bots** (logins ending in `[bot]`, and `app/NAME` PR authors) are skipped unless you pass `--bots`. A bot's PR is never stored, so closing it never wakes you. `--ignore LOGIN` (repeatable) skips one more author.
+- **Bots** (logins ending in `[bot]`, and `app/NAME` PR authors) are skipped unless you pass `--bots`. A bot's PR is never stored, so closing it never wakes you. `--ignore LOGIN` (repeatable) skips one more author. A review is filtered on the reviewer, not the PR author: a person approving a bot's PR reports.
 - **Several repos:** repeat `--repo`. `--state` is then a directory holding `OWNER_REPO.json`, one file per repo. Every line is prefixed `[OWNER/REPO] `, and `--init` and `--ack` cover all the repos. If gh fails on any repo, the poll fails without writing that repo's state.
-- **State:** `{"prs": {"N": {"head": SHA}}, "main": SHA, "branches": {NAME: SHA}, "last_check": UTC}`. Other keys, and extra fields in a PR entry, are kept through polls, `--init` and `--ack`.
+- **State:** `{"prs": {"N": {"head": SHA}}, "main": SHA, "branches": {NAME: SHA}, "last_check": UTC}`. Other keys, and extra fields in a PR entry, are kept through polls, `--init` and `--ack`. `last_check` is the `Date` header of the poll's first API call, so a local clock that runs ahead of GitHub's skips nothing.
 
 Watch three repos plus a release branch:
 
