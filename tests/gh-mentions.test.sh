@@ -5,11 +5,12 @@ M=$S/gh-mentions
 ST=$T/m.json
 T0=2026-01-01T00:00:00Z
 
-n() { # n REASON REPO TYPE URL-TAIL TITLE
-  local u=null
+n() { # n REASON REPO TYPE URL-TAIL TITLE [UPDATED]: one notification thread (its id from the rest)
+  local u=null id
   [ -z "$4" ] || u="\"https://api.github.com/repos/$2/$4\""
-  printf '{"reason":"%s","repository":{"full_name":"%s"},"subject":{"type":"%s","url":%s,"title":"%s"},"updated_at":"2026-01-02T00:00:00Z"}' \
-    "$1" "$2" "$3" "$u" "$5"
+  id=$(printf "%s" "$1$2$4$5" | cksum | cut -d" " -f1)
+  printf '{"id":"%s","reason":"%s","repository":{"full_name":"%s"},"subject":{"type":"%s","url":%s,"title":"%s"},"updated_at":"%s"}' \
+    "$id" "$1" "$2" "$3" "$u" "$5" "${6:-2026-01-02T00:00:00Z}"
 }
 feed() { local IFS=,; ghfix "api notifications" "[$*]"; }
 state0() { printf '{"last_check": "%s", "other": 1}\n' "$T0" >"$ST"; }
@@ -88,7 +89,7 @@ run "$M" --state "$ST"
 [ "$rc" -ne 0 ] && ok || bad "exit 0 on 404"
 eq "$(js .last_check "$ST")" "$T0"
 
-CASE="last_check comes from the first page's Date header; every page is read"
+CASE="last_check is the first page's Date header minus 120 s; every page is read"
 state0
 # page DATE BODY: one page of `gh api -i` output.
 page() { printf "HTTP/2.0 200 OK\r\nDate: %s\r\nContent-Type: application/json\r\n\r\n%s" "$1" "$2"; }
@@ -98,8 +99,29 @@ run env -u LC_ALL LC_TIME="$(foreign_locale)" "$M" --state "$ST" # any LC_TIME
 eq "$rc" 0
 eq "$out" "mention o/r #1: One
 assign o/r #2: Two"
-eq "$(js .last_check "$ST.pending")" "2026-02-02T03:04:05Z"
+eq "$(js .last_check "$ST.pending")" "2026-02-02T03:02:05Z"
 has "$(ghcalls)" "api -i --paginate notifications?"
 rm -f "$ST.pending"
+
+CASE="a thread already reported inside the 120 s window is skipped; a newer update reports"
+state0
+feedat() { ghfix "api notifications" "$(page "$1" "[$2]")"; }
+feedat "Mon, 02 Feb 2026 03:04:05 GMT" "$(n team_mention o/r Issue issues/5 Five 2026-02-02T03:03:00Z)"
+run "$M" --state "$ST"
+eq "$out" "team_mention o/r #5: Five"
+eq "$(js ".seen | length" "$ST.pending")" 1
+"$M" --state "$ST" --ack 2>/dev/null
+feedat "Mon, 02 Feb 2026 03:05:05 GMT" "$(n team_mention o/r Issue issues/5 Five 2026-02-02T03:03:00Z)"
+run "$M" --state "$ST"
+eq "$out" ""
+feedat "Mon, 02 Feb 2026 03:05:35 GMT" "$(n team_mention o/r Issue issues/5 Five 2026-02-02T03:05:00Z)"
+run "$M" --state "$ST"
+eq "$out" "team_mention o/r #5: Five"
+"$M" --state "$ST" --ack 2>/dev/null
+feedat "Mon, 02 Feb 2026 03:10:00 GMT" ""
+run "$M" --state "$ST"
+eq "$out" ""
+eq "$(js ".seen | length" "$ST")" 0
+eq "$(js .last_check "$ST")" "2026-02-02T03:08:00Z"
 
 finish

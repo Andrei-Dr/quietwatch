@@ -104,7 +104,7 @@ $Q/gh-mentions --state FILE [--reason R]... [--repo OWNER/REPO]... [--ack]
 | `team_mention OWNER/REPO #N: TITLE` | a team you are on was mentioned |
 | `assign OWNER/REPO #N: TITLE` | you were assigned |
 
-- **Source:** it reads `notifications?all=true&participating=true` since `last_check`, read threads included, so a thread you opened on github.com before the poll still reports. `last_check` is GitHub's `Date` header, as in gh-repo-events. A subject without a number shows its type instead of `#N`: `mention OWNER/REPO Discussion: TITLE`.
+- **Source:** it reads `notifications?all=true&participating=true` since `last_check`, read threads included, so a thread you opened on github.com before the poll still reports. State: `{"last_check": UTC, "seen": {"THREAD_ID:UPDATED_AT": UTC}}`. As in gh-repo-events, `last_check` is GitHub's `Date` header minus 120 s, and `seen` keeps a thread update inside that margin from reporting twice. A subject without a number shows its type instead of `#N`: `mention OWNER/REPO Discussion: TITLE`.
 - **`--reason R`** (repeatable) replaces the default four reasons. Other GitHub reasons include `comment`, `author`, `state_change`, `ci_activity` and `security_alert`.
 - **`--repo OWNER/REPO`** (repeatable) keeps only those repos.
 - **The token needs to read notifications:** a classic token with the `notifications` or `repo` scope. A fine-grained token can't. Fix it with `gh auth refresh -s notifications`. On HTTP 403 or 404 the check exits 1 with that message, so the watch ends with exit 2.

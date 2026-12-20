@@ -8,11 +8,12 @@
 #   --reason R: report these notification reasons instead of the default four
 #     (review_requested, mention, team_mention, assign). Repeatable.
 #   --repo OWNER/REPO: only notifications from these repos. Repeatable.
-#   State (JSON): {"last_check": "<UTC ISO>"}; other keys are kept. The first run
-#   initializes it silently. A poll that reports writes FILE.pending; run --ack once the
-#   lines are handled to apply it. A quiet poll writes FILE.
+#   State (JSON): {"last_check": "<UTC ISO>", "seen": {"<thread id>:<updated_at>": "<UTC ISO>"}};
+#   other keys are kept. The first run initializes it silently. A poll that reports writes
+#   FILE.pending; run --ack once the lines are handled to apply it. A quiet poll writes FILE.
 # Reads notifications?all=true&participating=true since last_check, read threads included,
-# so one you opened on GitHub before the poll still reports. last_check is GitHub's clock.
+# so one you opened on GitHub before the poll still reports. last_check is GitHub's clock
+# minus 120 s (its lists lag behind writes); seen keeps a thread from reporting twice.
 # The gh token must read notifications (a classic token with the notifications or repo
 # scope): HTTP 403 or 404 exits 1 with a message. Any other gh failure exits non-zero.
 set -euo pipefail
@@ -51,7 +52,7 @@ case $rc in
 esac
 gh_dated "$raw" "$t0"
 # shellcheck disable=SC2154 # gh_date and gh_body are set by gh_dated (lib/github.sh)
-start=$gh_date raw=$gh_body # GitHub's clock at the call: the next last_check
+start=$gh_date raw=$gh_body # GitHub's clock at the call
 if [ ! -s "$state" ]; then # the first run: the call above only proves the token can read
   jq -n --arg now "$start" '{last_check: $now}' | qw_json_write "$state"
   echo "initialized $state at $start" >&2
@@ -60,15 +61,28 @@ fi
 
 rs=$(jq -cn '$ARGS.positional' --args "${reasons[@]}")
 rp=$(jq -cn '$ARGS.positional' --args ${repos[@]+"${repos[@]}"})
-# --paginate prints one JSON array per page: slurp and add them.
-lines=$(jq -rs --argjson rs "$rs" --argjson rp "$rp" '
+seen=$(jq -c '.seen // {}' "$state")
+# last_check trails GitHub's clock by 120 s, because its lists lag behind writes; seen holds the
+# threads (id:updated_at) already handled inside that window.
+cursor=$(jq -rn --arg s "$start" '$s | fromdateiso8601 - 120 | todate')
+# The candidate threads, one JSON object per line. --paginate prints one array per page: slurp, add.
+cands=$(jq -cs --argjson rs "$rs" --argjson rp "$rp" --argjson seen "$seen" '
   add // [] | .[]
   | select(.reason as $r | $rs | index($r) != null)
   | select(($rp | length) == 0 or (.repository.full_name as $f | $rp | index($f) != null))
+  | {k: "\(.id):\(.updated_at)", ts: .updated_at} as $e | select($seen[$e.k] == null)
   | (((.subject.url // "") | capture("/(issues|pulls)/(?<n>[0-9]+)$") | .n) // null) as $n
-  | "\(.reason) \(.repository.full_name) \(if $n then "#\($n)" else .subject.type end): \(.subject.title)"' <<<"$raw")
+  | $e + {reason, repo: .repository.full_name, n: $n, url: .subject.url, latest: .subject.latest_comment_url,
+      line: "\(.reason) \(.repository.full_name) \(if $n then "#\($n)" else .subject.type end): \(.subject.title)"}' <<<"$raw")
+lines=""
+while IFS= read -r c; do
+  [ -z "$c" ] || lines+="$(jq -r .line <<<"$c")"$'\n'
+done <<<"$cands"
 
 ev=0
 [ -z "$lines" ] || ev=1
-jq --arg now "$start" '.last_check = $now' "$state" | qw_save_state "$state" "$ev"
-[ -z "$lines" ] || printf '%s\n' "$lines"
+seen=$(jq -cs --argjson s "$seen" --arg cur "$cursor" \
+  'reduce .[] as $c ($s; .[$c.k] = $c.ts) | with_entries(select(.value >= $cur))' <<<"$cands")
+jq --arg now "$cursor" --argjson seen "$seen" '.last_check = $now | .seen = $seen' "$state" |
+  qw_save_state "$state" "$ev"
+[ -z "$lines" ] || printf '%s' "$lines"
