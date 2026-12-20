@@ -1,5 +1,148 @@
 #!/usr/bin/env bash
-# pg-query: a quietwatch check. Not built yet.
-case ${1-} in -h | --help) echo "usage: pg-query (not built yet)"; exit 0 ;; esac
-echo "pg-query: not built yet" >&2
-exit 70
+# pg-query: a quietwatch check. One read-only SQL query; each row it returns is an event.
+set -euo pipefail
+src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
+here=$(cd "$(dirname "$src")" && pwd)
+. "$here/lib/qw.sh"
+. "$here/lib/ops.sh"
+
+usage='usage: pg-query --url-env NAME (--sql SQL | --file FILE) [--label TEXT] [--timeout SECS]
+Runs one SQL statement in a READ ONLY transaction (rolled back) with a statement timeout
+(--timeout, default 15 s). Each row is one event line, "label: col | col"; zero rows is quiet.
+Write the query to return rows only when something is wrong. A failed query fails the poll.
+NAME holds a postgres:// or postgresql:// URL. It never reaches argv: it is parsed into
+PGHOST/PGPORT/PGUSER/PGPASSWORD/PGDATABASE; URL parameters allowed: sslmode, sslrootcert,
+application_name, connect_timeout. Read-only is a guard, not a boundary: use a read-only role.
+Metric: rows.'
+
+urlenv='' sql='' file='' label='' timeout=15 have_sql=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    -h | --help) printf '%s\n' "$usage"; exit 0 ;;
+    --url-env) ops_val $#; urlenv=$2; shift 2 ;;
+    --sql) ops_val $#; sql=$2; have_sql=$((have_sql + 1)); shift 2 ;;
+    --file) ops_val $#; file=$2; have_sql=$((have_sql + 1)); shift 2 ;;
+    --label) ops_val $#; label=$2; shift 2 ;;
+    --timeout) ops_val $#; ops_uint "$2" && [ "$2" -gt 0 ] || qw_usage "$usage"; timeout=$2; shift 2 ;;
+    *) qw_usage "$usage" ;;
+  esac
+done
+[ -n "$urlenv" ] && [ "$have_sql" -eq 1 ] || qw_usage "$usage"
+if [ -n "$file" ]; then
+  [ -r "$file" ] || qw_die "cannot read $file" 64
+  sql=$(cat "$file")
+fi
+sql="${sql%"${sql##*[![:space:]]}"}"
+sql=${sql%;}
+sql="${sql%"${sql##*[![:space:]]}"}"
+[ -n "$sql" ] || qw_usage "$usage"
+
+url=$(qw_secret "$urlenv")
+bad_url() { qw_die "the URL in $urlenv $1" 64; }
+
+# pct VAR VALUE: percent-decode VALUE into VAR. Every % must start a two-digit hex escape.
+pct() {
+  local s=$2 t=$2
+  while :; do
+    case $t in *%*) t=${t#*%} ;; *) break ;; esac
+    case $t in [0-9A-Fa-f][0-9A-Fa-f]*) ;; *) bad_url "has a malformed %-escape" ;; esac
+  done
+  s=${s//\\/\\\\}
+  printf -v "$1" '%b' "${s//%/\\x}"
+}
+
+case $url in postgres://* | postgresql://*) ;; *) bad_url "is not a postgres:// or postgresql:// URL" ;; esac
+rest=${url#*://}
+auth=${rest%%[/?]*}
+rest=${rest#"$auth"}
+path='' query=''
+case $rest in /*) path=${rest#/} path=${path%%\?*} ;; esac
+case $rest in *\?*) query=${rest#*\?} ;; esac
+userinfo='' hostport=$auth
+case $auth in *@*) userinfo=${auth%@*} hostport=${auth##*@} ;; esac
+
+unset PGOPTIONS PGSERVICE PGSERVICEFILE PGHOSTADDR
+if [ -n "$userinfo" ]; then
+  pct PGUSER "${userinfo%%:*}"
+  export PGUSER
+  case $userinfo in *:*) pct PGPASSWORD "${userinfo#*:}"; export PGPASSWORD ;; esac
+fi
+hosts='' ports='' rem=$hostport,
+while [ -n "$rem" ]; do
+  one=${rem%%,*}
+  rem=${rem#*,}
+  case $one in
+    '') continue ;;
+    \[*\]:*) h=${one%%]*} p=${one##*]:} ;;
+    \[*\]) h=${one%]} p='' ;;
+    *:*) h=${one%:*} p=${one##*:} ;;
+    *) h=$one p='' ;;
+  esac
+  h=${h#\[}
+  [ -z "$p" ] || ops_uint "$p" || bad_url "has a bad port"
+  pct h "$h"
+  hosts=$hosts,$h ports=$ports,$p
+done
+if [ -n "$hosts" ]; then
+  export PGHOST=${hosts#,}
+  case $ports in *[0-9]*) export PGPORT=${ports#,} ;; esac
+fi
+if [ -n "$path" ]; then pct PGDATABASE "$path"; export PGDATABASE; fi
+
+rem=$query k=''
+[ -z "$rem" ] || rem=$rem'&'
+while [ -n "$rem" ]; do
+  kv=${rem%%&*}
+  rem=${rem#*&}
+  [ -n "$kv" ] || continue
+  v=''
+  case $kv in *=*) v=${kv#*=} ;; esac
+  pct k "${kv%%=*}"
+  pct v "$v"
+  case $k in
+    sslmode) export PGSSLMODE=$v ;;
+    sslrootcert) export PGSSLROOTCERT=$v ;;
+    application_name) export PGAPPNAME=$v ;;
+    connect_timeout) ops_uint "$v" || bad_url "has a bad connect_timeout"; export PGCONNECT_TIMEOUT=$v ;;
+    host | hostaddr | port | dbname | user | password | passfile | options | service | sslcert | sslkey | \
+      sslcrl | sslpassword | channel_binding | client_encoding | target_session_attrs | gssencmode | \
+      keepalives* | tcp_user_timeout | require_auth | load_balance_hosts | fallback_application_name)
+      bad_url "has the parameter $k, which pg-query does not support (sslmode, sslrootcert, application_name and connect_timeout are supported)" ;;
+    *) bad_url "has a parameter that is not a libpq one (is a ? in the password not percent-encoded?)" ;;
+  esac
+done
+{ ops_uint "${PGCONNECT_TIMEOUT-}" && [ "$PGCONNECT_TIMEOUT" -gt 0 ]; } || PGCONNECT_TIMEOUT=10
+export PGCONNECT_TIMEOUT PGAPPNAME=${PGAPPNAME:-quietwatch}
+unset url userinfo auth
+[ "$urlenv" = PATH ] || unset "$urlenv"
+ops_need psql
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/pg-query.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+printf "BEGIN TRANSACTION READ ONLY;\nSET LOCAL statement_timeout = '%ss';\n%s\n;\nROLLBACK;\n" "$timeout" "$sql" >"$tmp/in"
+
+# scrubbed FILE: the first lines of FILE with the password masked.
+scrubbed() {
+  local e
+  e=$(head -n 20 "$1")
+  [ -z "${PGPASSWORD-}" ] || e=${e//"$PGPASSWORD"/[redacted]}
+  printf '%s\n' "$e"
+}
+
+rc=0
+ops_bounded $((timeout + PGCONNECT_TIMEOUT + 10)) \
+  psql -X -q -A -t -v ON_ERROR_STOP=1 -F ' | ' -f - <"$tmp/in" >"$tmp/out" 2>"$tmp/err" || rc=$?
+[ "$rc" -ne 143 ] || qw_die "psql gave no answer within $((timeout + PGCONNECT_TIMEOUT + 10))s"
+if [ "$rc" -ne 0 ]; then
+  scrubbed "$tmp/err" >&2
+  qw_die "psql failed (exit $rc)" "$rc"
+fi
+[ ! -s "$tmp/err" ] || scrubbed "$tmp/err" >&2
+
+grep -v '^[[:space:]]*$' "$tmp/out" >"$tmp/rows" || true
+qw_metric rows "$(wc -l <"$tmp/rows" | tr -d ' ')"
+if [ -n "$label" ]; then
+  while IFS= read -r line; do printf '%s: %s\n' "$label" "$line"; done <"$tmp/rows"
+else
+  cat "$tmp/rows"
+fi
