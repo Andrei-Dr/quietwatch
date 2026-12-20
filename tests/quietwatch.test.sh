@@ -249,13 +249,17 @@ eq "$rc" 1
 [ -e "$H/w3/.run" ] && bad "stop left the stale lock" || ok
 "$QW" stop w6 >/dev/null
 
-CASE=".run records the start time of the watch's pid"
+CASE=".run/start records when the pid started: /proc starttime ticks on Linux, else ps lstart"
 plan quiet
 "$QW" --name w10 --every 300 -- "$T/seq" "$T" >/dev/null 2>&1 &
 w10=$!
 bg="$bg $w10"
-waitfor "$H/w10/.run/lstart"
-eq "$(cat "$H/w10/.run/lstart")" "$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$w10")"
+waitfor "$H/w10/.run/start"
+if [ -r "/proc/$w10/stat" ]; then # the fields after the last ")": field 22 is $20
+  eq "$(cat "$H/w10/.run/start")" "$(awk '{ sub(/^.*\) /, ""); print $20 }' "/proc/$w10/stat")"
+else
+  eq "$(cat "$H/w10/.run/start")" "$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$w10")"
+fi
 has "$(row "$(TZ=Asia/Tokyo LC_ALL=C "$QW" ls)" w10)" " live "
 "$QW" stop w10 >/dev/null
 
@@ -282,7 +286,7 @@ sleep 0.2
 mkdir -p "$H/w7/.run" "$H/w8/.run"
 echo "$d1" >"$H/w7/.run/pid"
 echo "$d2" >"$H/w8/.run/pid"
-echo "Thu Jan  1 00:00:00 2001" >"$H/w8/.run/lstart"
+echo 1 >"$H/w8/.run/start"
 has "$(row "$("$QW" ls)" w8)" " dead "
 run "$QW" stop w7
 eq "$rc" 1
