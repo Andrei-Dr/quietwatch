@@ -347,6 +347,23 @@ run "$QW" --name w17 --every 0.1 --for 0s -- true
 eq "$rc" 3
 [ "$(elapsed)" -ge 4 ] && ok || bad "took only $(elapsed) s"
 
+CASE="a starter that stalls past the grace never writes its pid over the new owner's"
+# A fake mkdir, on PATH for this run only: right after this starter makes .run, another starter
+# takes it over (as after a stall of over 5 s) and writes its pid first.
+mkdir -p "$T/mkbin"
+cat >"$T/mkbin/mkdir" <<EOF
+#!/usr/bin/env bash
+$(command -v mkdir) "\$@" || exit
+case "\$1" in */.run) echo 454545 >"\$1/pid" ;; esac
+EOF
+chmod +x "$T/mkbin/mkdir"
+PATH=$T/mkbin:$PATH run "$QW" --name w19 --every 0.1 --for 0s -- true
+eq "$rc" 75
+has "$out" "w19: another watch took the lock while this one started"
+eq "$(cat "$H/w19/.run/pid")" 454545
+[ -e "$H/w19/.run/start" ] && bad "start written into the new owner's lock" || ok
+rm -rf "$H/w19/.run"
+
 CASE="a lock that changed hands during a takeover and cannot be given back is reported"
 # A fake mv, on PATH for this run only: on the first swap of .run aside, the lock changes hands
 # just before it, and a third starter takes the name just after.
