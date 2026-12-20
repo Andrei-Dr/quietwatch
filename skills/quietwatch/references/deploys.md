@@ -44,7 +44,7 @@ $Q/deploy-window --snapshot FILE --label LABEL -- CHECK [ARGS] [::: CHECK [ARGS]
 $Q/deploy-window --summary FILE
 ```
 
-- **Each poll** runs every check in turn, each with its own `QW_METRICS`. A bare check name (`http-health`) is found in `$Q` first.
+- **Each poll** runs every check in turn, each with its own `QW_METRICS`.
 - **Events** are prefixed with the check name: `[http-health] https://example.com/healthz answered 502 (expected 200)`. A repeated check gets `[http-health#2]`.
 - If any check printed events, the poll prints them and exits 0, even if another check failed. Otherwise a failed check fails the poll: `deploy-window: failed: NAME (exit N)` goes to stderr, after the tail of that check's stderr. A failed check's stdout is not an event, as in quietwatch itself.
 - **Snapshot FILE** (JSON, rewritten every poll, on every exit path) holds `label`, `started`, `polls` and `last`, and for each check `polls`, `events`, `failures`, `last_exit`, and `metrics: {key: {last, min, max}}`. `min` and `max` are kept for numeric values only.
@@ -79,9 +79,9 @@ If it says `failed` or `cancelled`, stop and read the deployment log. Exit 3 mea
 ```bash
 $Q/quietwatch --name ship-1a2b3c4 --every 60 --for 35m -- \
   $Q/deploy-window --snapshot $W/window.json --label SHA -- \
-    http-health --url https://example.com/healthz --max-ms 2000 ::: \
-    log-classes --state $W/log-classes.json -- docker logs --since 5m app ::: \
-    pg-query --url-env DATABASE_URL --label stuck-jobs \
+    $Q/http-health --url https://example.com/healthz --max-ms 2000 ::: \
+    $Q/log-classes --state $W/log-classes.json -- docker logs --since 5m app ::: \
+    $Q/pg-query --url-env DATABASE_URL --label stuck-jobs \
       --sql "SELECT count(*) FROM jobs WHERE state = 'failed' HAVING count(*) > 5"
 ```
 
