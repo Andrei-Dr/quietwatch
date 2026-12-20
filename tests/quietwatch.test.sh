@@ -24,7 +24,7 @@ deadpid() { (exit 0) & d=$!; wait $d; echo $d; }
 
 CASE="event mode, old style without --"
 plan quiet "out hello"
-run "$QW" --every 0 "$T/seq" "$T"
+run "$QW" --every 0.1 "$T/seq" "$T"
 eq "$rc" 0
 has "$(printf '%s\n' "$out" | head -1)" "quietwatch: change found by the poll started at 20"
 eq "$(printf '%s\n' "$out" | tail -1)" hello
@@ -32,14 +32,14 @@ eq "$(polls)" 2
 
 CASE="--fails ends the watch with exit 2"
 plan fail fail
-run "$QW" --every 0 --fails 2 -- "$T/seq" "$T"
+run "$QW" --every 0.1 --fails 2 -- "$T/seq" "$T"
 eq "$rc" 2
 has "$out" "quietwatch: 2 failed poll(s) in a row, last exit 1:"
 has "$out" "boom 2"
 
 CASE="deadline ends the watch with exit 3"
 plan quiet
-run "$QW" --every 0 --for 0s -- "$T/seq" "$T"
+run "$QW" --every 0.1 --for 0s -- "$T/seq" "$T"
 eq "$rc" 3
 eq "$out" "quietwatch: deadline (0s) reached with no change"
 
@@ -56,14 +56,14 @@ eq "$out" "no changes"
 
 CASE="--confirm 3: a quiet poll resets, a failed poll neither counts nor resets"
 plan "out a" quiet "out b" fail "out c" "out d"
-run "$QW" --every 0 --confirm 3 -- "$T/seq" "$T"
+run "$QW" --every 0.1 --confirm 3 -- "$T/seq" "$T"
 eq "$rc" 0
 eq "$(printf '%s\n' "$out" | sed 1d)" d
 eq "$(polls)" 6
 
 CASE="--confirm 2 --diff: back to baseline resets, a new output restarts the count"
 plan "out base" "out x" "out base" "out y" "out z" fail "out z"
-run "$QW" --every 0 --diff --confirm 2 -- "$T/seq" "$T"
+run "$QW" --every 0.1 --diff --confirm 2 -- "$T/seq" "$T"
 eq "$rc" 0
 has "$out" "> z"
 has "$out" "< base"
@@ -80,6 +80,51 @@ run "$QW" --every
 eq "$rc" 64
 run "$QW" --confirm 0 -- true
 eq "$rc" 64
+
+CASE="--every must be a positive number, --timeout a positive integer"
+for v in 0 0.0 . -1 abc 1.2.3; do
+  run "$QW" --once --every "$v" -- true
+  eq "$rc" 64
+done
+for v in 0 -5 1.5 x; do
+  run "$QW" --once --timeout "$v" -- true
+  eq "$rc" 64
+done
+
+# $T/spawner DIR: starts a grandchild sleep, records its pid, and blocks on it.
+printf '#!/usr/bin/env bash\nsleep 30 &\necho $! >"$1/child"\nwait\n' >"$T/spawner"
+chmod +x "$T/spawner"
+elapsed() { echo $(($(date +%s) - t0)); }
+
+CASE="the deadline caps a poll: --for 2 -- sleep 8 ends in about 2 s"
+t0=$(date +%s)
+run "$QW" --for 2 -- sleep 8
+eq "$rc" 3
+[ "$(elapsed)" -le 4 ] && ok || bad "took $(elapsed) s"
+
+CASE="a poll that outlives --timeout is killed with its process group: exit 2"
+rm -f "$T/child"
+t0=$(date +%s)
+run "$QW" --timeout 1 --fails 1 --every 0.1 -- "$T/spawner" "$T"
+eq "$rc" 2
+has "$out" "quietwatch: 1 failed poll(s) in a row, last one outlived --timeout (1s):"
+[ "$(elapsed)" -le 4 ] && ok || bad "took $(elapsed) s"
+sleep 0.3
+ps -p "$(cat "$T/child")" >/dev/null 2>&1 && bad "the grandchild outlived the poll" || ok
+lacks "$out$err" "Terminated"
+
+CASE="a timed-out poll is a failed poll: a later good poll resets the count"
+plan quiet "out done"
+cat >"$T/slow-once" <<'EOF'
+#!/usr/bin/env bash
+[ -e "$1/slow-done" ] || { : >"$1/slow-done"; sleep 8; }
+exec "$1/seq" "$1"
+EOF
+chmod +x "$T/slow-once"
+rm -f "$T/slow-done"
+run "$QW" --timeout 1 --fails 2 --every 0.1 -- "$T/slow-once" "$T"
+eq "$rc" 0
+eq "$(printf '%s\n' "$out" | sed 1d)" done
 
 CASE="--name registers the watch in .run"
 plan quiet
@@ -99,7 +144,7 @@ case $(cat "$H/w1/.run/started")/$(cat "$H/w1/.run/deadline") in
 esac
 
 CASE="a second watch with the same name exits 75"
-run "$QW" --name w1 --every 0 -- "$T/seq" "$T"
+run "$QW" --name w1 --every 0.1 -- "$T/seq" "$T"
 eq "$rc" 75
 has "$out" "quietwatch: w1 is already running (pid $w1 since 20"
 [ -d "$H/w1/.run" ] && ok || bad "the running watch lost its lock"
@@ -140,7 +185,7 @@ bg="$bg $sp"
 mkdir -p "$H/w2/.run"
 echo "$sp" >"$H/w2/.run/pid"
 plan quiet
-run "$QW" --name w2 --every 0 --for 0s -- "$T/seq" "$T"
+run "$QW" --name w2 --every 0.1 --for 0s -- "$T/seq" "$T"
 eq "$rc" 3
 has "$err" "stale"
 [ -e "$H/w2/.run" ] && bad ".run left behind" || ok
@@ -149,7 +194,7 @@ kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null
 
 CASE="exit 0 records the first event line in last"
 plan "out the event"
-run "$QW" --name w5 --every 0 -- "$T/seq" "$T"
+run "$QW" --name w5 --every 0.1 -- "$T/seq" "$T"
 eq "$rc" 0
 has "$(head -1 "$H/w5/last")" "line=the event"
 
@@ -169,5 +214,51 @@ run "$QW" stop w3
 eq "$rc" 1
 [ -e "$H/w3/.run" ] && bad "stop left the stale lock" || ok
 "$QW" stop w6 >/dev/null
+
+CASE=".run records the start time of the watch's pid"
+plan quiet
+"$QW" --name w10 --every 300 -- "$T/seq" "$T" >/dev/null 2>&1 &
+w10=$!
+bg="$bg $w10"
+waitfor "$H/w10/.run/lstart"
+eq "$(cat "$H/w10/.run/lstart")" "$(ps -o lstart= -p "$w10")"
+"$QW" stop w10 >/dev/null
+
+CASE="stop kills the running check's whole process group"
+rm -f "$T/child"
+"$QW" --name w11 --every 300 -- "$T/spawner" "$T" >/dev/null 2>&1 &
+bg="$bg $!"
+waitfor "$T/child"
+run "$QW" stop w11
+eq "$rc" 0
+sleep 0.3
+ps -p "$(cat "$T/child")" >/dev/null 2>&1 && bad "the check's child outlived stop" || ok
+
+CASE="stop never TERMs a decoy: no --name NAME on its command line, or another start time"
+printf '#!/usr/bin/env bash\nsleep 30\n:\n' >"$T/quietwatch-decoy"
+chmod +x "$T/quietwatch-decoy"
+"$T/quietwatch-decoy" --state "$H/w7/state.json" >/dev/null 2>&1 &
+d1=$!
+"$T/quietwatch-decoy" --name w8 >/dev/null 2>&1 &
+d2=$!
+bg="$bg $d1 $d2"
+sleep 0.2
+mkdir -p "$H/w7/.run" "$H/w8/.run"
+echo "$d1" >"$H/w7/.run/pid"
+echo "$d2" >"$H/w8/.run/pid"
+echo "Thu Jan  1 00:00:00 2001" >"$H/w8/.run/lstart"
+has "$(row "$("$QW" ls)" w8)" " dead "
+run "$QW" stop w7
+eq "$rc" 1
+run "$QW" stop w8
+eq "$rc" 1
+ps -p "$d1" >/dev/null && ok || bad "stop killed decoy 1"
+ps -p "$d2" >/dev/null && ok || bad "stop killed decoy 2"
+[ -e "$H/w7/.run" ] && bad "the stale lock stayed" || ok
+pkill -P "$d1"; pkill -P "$d2"; kill "$d1" "$d2" 2>/dev/null
+wait "$d1" "$d2" 2>/dev/null
+
+CASE="a stale lock is moved aside and nothing is left behind"
+ls -a "$H/w2" | grep -q stale && bad "a stale lock dir was left" || ok
 
 finish
