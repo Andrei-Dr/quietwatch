@@ -55,9 +55,9 @@ $Q/gh-repo-events --repo OWNER/REPO --state FILE [--branch NAME]... [--ignore LO
 - **Default branch:** it is read from the repo, so the line is `main moved to …` on a `main` repo and `trunk moved to …` on a `trunk` repo. The state key stays `main` whatever the branch is called. A wrapper that greps `^main moved` keeps working on `main` repos.
 - **Your own moves:** a moved branch or same-repo PR head is checked against the repo's activity feed. When every push and merge since the stored head is yours, the move is silent. If anyone else is in between, or the feed has not caught up yet, it reports. A PR you closed or merged is dropped silently, and so is a new PR you opened.
 - **`--branch NAME`** (repeatable): also watch that head. The first time a branch is seen it becomes a silent baseline. A branch watched before it exists is stored as `""`, so its creation reports as `NAME moved to <sha7>`.
-- **Bots** (logins ending in `[bot]`, and `app/NAME` PR authors) are skipped unless you pass `--bots`. A bot's PR is never stored, so closing it never wakes you. `--ignore LOGIN` (repeatable) skips one more author.
+- **Bots** (logins ending in `[bot]`, and `app/NAME` PR authors) are skipped unless you pass `--bots`. A bot's PR is never stored, so closing it never wakes you. `--ignore LOGIN` (repeatable) skips one more author. A review is filtered on the reviewer, not the PR author: a person approving a bot's PR reports.
 - **Several repos:** repeat `--repo`. `--state` is then a directory holding `OWNER_REPO.json`, one file per repo. Every line is prefixed `[OWNER/REPO] `, and `--init` and `--ack` cover all the repos. If gh fails on any repo, the poll fails without writing that repo's state.
-- **State:** `{"prs": {"N": {"head": SHA}}, "main": SHA, "branches": {NAME: SHA}, "last_check": UTC}`. Other keys, and extra fields in a PR entry, are kept through polls, `--init` and `--ack`.
+- **State:** `{"prs": {"N": {"head": SHA}}, "main": SHA, "branches": {NAME: SHA}, "last_check": UTC}`. Other keys, and extra fields in a PR entry, are kept through polls, `--init` and `--ack`. `last_check` is the `Date` header of the poll's first API call, so a local clock that runs ahead of GitHub's skips nothing.
 
 Watch three repos plus a release branch:
 
@@ -82,7 +82,7 @@ $Q/gh-pr-checks --repo OWNER/REPO (--pr N | --ref SHA) [--required]
 | `<sha7> checks passed (k)` / `<sha7> checks failed: …` | the same, for `--ref` |
 
 - **Quiet** while any check is pending, and while none has been reported yet. A repo without CI never reports, so always bound the watch with `--for`. Exit 3 then means no CI finished in time.
-- **`--pr` vs `--ref`:** `--pr` reads `gh pr checks`, and `--required` narrows it to the checks branch protection requires. `--ref` reads the commit's check runs (the newest run per name) and its commit statuses. `--required` doesn't work with `--ref`.
+- **`--pr` vs `--ref`:** `--pr` reads `gh pr checks`, and `--required` narrows it to the checks branch protection requires. `--ref` reads the commit's check runs (the newest run per name) and its commit statuses. `--required` doesn't work with `--ref`. With `--pr`, a push during the poll (the head read again after the checks differs) keeps that poll quiet.
 - **No state, so no ack:** re-arm only after a new push. On the same head it fires again on the first poll.
 - **`--confirm 2`:** a fast workflow can finish before a slower one has registered its checks, which would report `checks passed (1)` too early. Requiring a report on two polls in a row rules that out: a workflow that registers in between makes the second poll quiet, which resets the count.
 
@@ -104,7 +104,7 @@ $Q/gh-mentions --state FILE [--reason R]... [--repo OWNER/REPO]... [--ack]
 | `team_mention OWNER/REPO #N: TITLE` | a team you are on was mentioned |
 | `assign OWNER/REPO #N: TITLE` | you were assigned |
 
-- **Source:** it reads `notifications?participating=true` since `last_check`, which covers unread threads only. A thread you already read on github.com is not reported. A subject without a number shows its type instead of `#N`: `mention OWNER/REPO Discussion: TITLE`.
+- **Source:** it reads `notifications?all=true&participating=true` since `last_check`, read threads included, so a thread you opened on github.com before the poll still reports. `last_check` is GitHub's `Date` header, as in gh-repo-events. A subject without a number shows its type instead of `#N`: `mention OWNER/REPO Discussion: TITLE`.
 - **`--reason R`** (repeatable) replaces the default four reasons. Other GitHub reasons include `comment`, `author`, `state_change`, `ci_activity` and `security_alert`.
 - **`--repo OWNER/REPO`** (repeatable) keeps only those repos.
 - **The token needs to read notifications:** a classic token with the `notifications` or `repo` scope. A fine-grained token can't. Fix it with `gh auth refresh -s notifications`. On HTTP 403 or 404 the check exits 1 with that message, so the watch ends with exit 2.
@@ -126,7 +126,7 @@ $Q/gh-releases --repo OWNER/REPO... --state FILE [--prerelease] [--ack]
 | `OWNER/REPO released TAG: NAME` | a new latest release (the tag stands in when the release has no name) |
 
 - **Source:** it reads `releases/latest`, the newest full release. With `--prerelease`, it takes the newest release that is not a draft, prereleases included.
-- **One state file for every repo:** `{"tags": {"OWNER/REPO": "TAG"}}`. The first sight of a repo is a silent baseline. A repo without releases is stored as `""`, so its first release reports.
+- **One state file for every repo:** `{"tags": {"OWNER/REPO": "TAG"}}`. The first sight of a repo is a silent baseline. A repo without releases is stored as `""`, so its first release reports. A repo that answers 404 on its first sight is checked: if the repo itself is missing or out of reach, the check exits 1 with `no such repo or no access`.
 - **Slow cadence:** releases are rare, so `--every 3600` is plenty.
 
 ```bash

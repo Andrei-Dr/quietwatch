@@ -30,7 +30,7 @@ gh_get() {
 # An empty FROM or TO means the branch did not exist (the feed's all-zero sha).
 gh_moved_by_me() {
   local z=0000000000000000000000000000000000000000 feed
-  feed=$(gh api "repos/$1/activity?ref=refs/heads/$2&per_page=100") || return 2
+  feed=$(gh api "repos/$1/activity?ref=$(gh_enc "refs/heads/$2")&per_page=100") || return 2
   jq -e --arg from "${3:-$z}" --arg to "${4:-$z}" --arg me "$5" '
     length > 0 and .[0].after == $to and
     (reduce .[] as $a ({ok: true, done: false};
@@ -40,12 +40,19 @@ gh_moved_by_me() {
       else . end) | .ok and .done)' <<<"$feed" >/dev/null || return 1
 }
 
-# gh_save FILE EVENTS: write a poll's new state (stdin) by the --ack protocol: to FILE.pending
-# when the poll reported events (EVENTS=1), else straight to FILE, dropping a stale FILE.pending.
-gh_save() {
-  if [ "$2" = 1 ]; then
-    qw_pending_write "$1"
-  else
-    qw_write "$1" && rm -f "$1.pending"
-  fi
+# gh_enc NAME: NAME with each /-separated part URL-encoded, for a branch in a path or query.
+gh_enc() { jq -rn --arg s "$1" '$s | split("/") | map(@uri) | join("/")'; }
+
+# gh_dated RAW FALLBACK: split a `gh api -i` response (one header block per page with
+# --paginate). Sets gh_body to the bodies and gh_date to the first Date header as a UTC
+# timestamp: GitHub's clock, so a cursor never depends on the local one. FALLBACK when
+# there is no usable Date header.
+gh_dated() {
+  local r d
+  r=$(tr -d '\r' <<<"$1")
+  d=$(awk 'tolower($0) ~ /^date: / { sub(/^[^:]*: */, ""); print; exit }' <<<"$r")
+  gh_date=$(jq -rn --arg d "$d" '$d | strptime("%a, %d %b %Y %H:%M:%S GMT") | mktime | todate' 2>/dev/null) || gh_date=""
+  [ -n "$gh_date" ] || gh_date=$2
+  # shellcheck disable=SC2034 # gh_date and gh_body are its outputs
+  gh_body=$(awk '/^HTTP\/[0-9.]+ [0-9]+/ { h = 1; next } h && /^$/ { h = 0; next } !h' <<<"$r")
 }

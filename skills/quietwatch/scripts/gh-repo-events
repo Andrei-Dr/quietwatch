@@ -49,8 +49,13 @@ if [ $mode = ack ]; then
   exit 0
 fi
 
-start=$(qw_now) # before the first API call: the next last_check
-me=$(gh api user --jq .login)
+t0=$(qw_now) # the fallback when GitHub sends no Date header
+raw=$(gh api -i user)
+gh_dated "$raw" "$t0"
+# shellcheck disable=SC2154 # gh_date and gh_body are set by gh_dated (lib/github.sh)
+start=$gh_date # GitHub's clock at the first API call: the next last_check
+# shellcheck disable=SC2154
+me=$(jq -r .login <<<"$gh_body")
 skip=$(jq -cn --arg me "$me" '$ARGS.positional + [$me]' --args ${ignore[@]+"${ignore[@]}"})
 others=$(jq -c --arg me "$me" 'map(select(. != $me))' <<<"$skip")
 # keep(skip): the login is not listed, and is not a bot unless --bots was given.
@@ -64,7 +69,7 @@ out=""
 add() { [ -z "$1" ] || out+="$1"$'\n'; }
 # head_of BRANCH: its head sha, or "" when it does not exist (matching-refs is a prefix match).
 head_of() {
-  gh api "repos/$repo/git/matching-refs/heads/$1" | jq -r --arg r "refs/heads/$1" '.[] | select(.ref == $r) | .object.sha'
+  gh api "repos/$repo/git/matching-refs/heads/$(gh_enc "$1")" | jq -r --arg r "refs/heads/$1" '.[] | select(.ref == $r) | .object.sha'
 }
 # mine BRANCH FROM TO: 0 when you made every move of BRANCH from FROM to TO, 1 otherwise.
 mine() {
@@ -75,16 +80,16 @@ mine() {
 }
 
 poll_repo() {
-  local old def prs cur bjson b sha x since known rows row kind n was hr by new ev
+  local old def all prs cur bjson b sha x since known rows row kind n was hr by new ev
   out="" old='{}'
   [ ! -s "$file" ] || old=$(cat "$file")
   def=$(gh api "repos/$repo" --jq .default_branch)
   # --limit: the default 30 would drop older PRs from the list and report them closed.
-  # Filtered once, here, so --init, new heads and "closed" all see the same PRs: a skipped (bot) PR
-  # is never stored, so its closing never wakes you. Bots and --ignore only, not you: someone else
-  # pushing to your PR must still wake you.
-  prs=$(gh pr list -R "$repo" --state open --limit 1000 --json number,headRefOid,headRefName,headRepositoryOwner,title,author |
-    jq -c --argjson s "$others" "$def_keep"' map(select(.author.login | keep($s)))')
+  # prs is filtered once, here, so --init, new heads and "closed" all see the same PRs: a skipped
+  # (bot) PR is never stored, so its closing never wakes you. Bots and --ignore only, not you:
+  # someone else pushing to your PR must still wake you. Reviews read every open PR (all).
+  all=$(gh pr list -R "$repo" --state open --limit 1000 --json number,headRefOid,headRefName,headRepositoryOwner,title,author,updatedAt)
+  prs=$(jq -c --argjson s "$others" "$def_keep"' map(select(.author.login | keep($s)))' <<<"$all")
   cur=$(head_of "$def")
   bjson='{}'
   for b in ${branches[@]+"${branches[@]}"}; do
@@ -92,7 +97,7 @@ poll_repo() {
     bjson=$(jq -c --arg b "$b" --arg s "$sha" '.[$b] = $s' <<<"$bjson")
   done
   if [ $mode = init ] || [ ! -s "$file" ]; then
-    jq --argjson prs "$prs" --arg main "$cur" --argjson br "$bjson" --arg now "$start" "$merge" <<<"$old" | qw_write "$file"
+    jq --argjson prs "$prs" --arg main "$cur" --argjson br "$bjson" --arg now "$start" "$merge" <<<"$old" | qw_json_write "$file"
     rm -f "$file.pending"
     echo "initialized $file at $start" >&2
     return 0
@@ -143,8 +148,10 @@ poll_repo() {
     "$def_keep .[] | select(.user.login | $keep)
      | \"review comment on PR #\(.pull_request_url | split(\"/\") | last) by \(.user.login)\"")
   add "$x"
-  for n in $(jq -r '.[].number' <<<"$prs"); do
-    x=$(gh api "repos/$repo/pulls/$n/reviews?per_page=100" --jq \
+  # A review updates its PR, so only PRs updated since last_check can have a new one. Bot PRs
+  # too: a person approving a bot's PR is news; the reviewer is what gets filtered.
+  for n in $(jq -r --arg s "$since" '.[] | select(.updatedAt > $s) | .number' <<<"$all"); do
+    x=$(gh api --paginate "repos/$repo/pulls/$n/reviews?per_page=100" --jq \
       "$def_keep .[] | select(.submitted_at > \"$since\" and (.user.login | $keep))
        | \"review on PR #$n by \(.user.login): \(.state)\"")
     add "$x"
@@ -153,7 +160,7 @@ poll_repo() {
   new=$(jq --argjson prs "$prs" --arg main "$cur" --argjson br "$bjson" --arg now "$start" "$merge" <<<"$old")
   ev=0
   [ -z "$out" ] || ev=1
-  printf '%s\n' "$new" | gh_save "$file" "$ev"
+  printf '%s\n' "$new" | qw_save_state "$file" "$ev"
   [ -z "$out" ] || printf '%s' "$out" | awk -v p="$pre" '{ print p $0 }'
 }
 

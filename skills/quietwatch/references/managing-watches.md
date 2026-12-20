@@ -20,7 +20,7 @@ Everything about watch NAME lives in `~/.claude/quietwatch/NAME/` (the root is `
   contract.md          you write it: what fires, how to handle each line, how to ack and re-arm
   state*.json          the check's state (--state); state.json.pending after a reporting poll
   .run/                exists only while the watch runs (the lock and its registry entry)
-    pid started cmd every deadline cwd session owner_pid
+    pid lstart started cmd every deadline cwd session owner_pid
   last                 how the watch last ended
 ```
 
@@ -28,10 +28,11 @@ Everything about watch NAME lives in `~/.claude/quietwatch/NAME/` (the root is `
   - `cmd` is the check's command line, quoted, so it can never hold a secret. Pass secrets by environment variable name.
   - `session` is the Claude session id.
   - `owner_pid` is the Claude process that armed the watch.
+  - `lstart` is the start time of `pid` (`ps -o lstart=`). A process counts as the watch only if its start time matches and its command line holds `--name NAME`, so a recycled pid is never mistaken for it.
 - **`last`** has a first line of `exit=N at=<UTC> line=<first line>`, then `every=` and `cmd=`.
   - On exit 0, `line` is the first thing the check reported.
   - On exit 2 or 3, it is quietwatch's own message.
-  - On 143 or 130, it is the signal that stopped the watch.
+  - On 143 or 130, it is the signal that stopped the watch. A watch started as a background job by a non-interactive shell (`run_in_background`) inherits SIGINT ignored, which a shell cannot trap, so neither Ctrl-C nor `kill -INT` stops it and 130 shows up only for a foreground watch. Use `stop NAME` (TERM).
 
 ## quietwatch ls
 
@@ -57,10 +58,10 @@ It prints one row per watch, with these columns: NAME, STATUS, PID, SINCE/AT, EV
 $Q/quietwatch stop NAME
 ```
 
-It sends TERM to the watch's process, after checking that the process really is a quietwatch, and waits up to 5 s.
+It sends TERM to the watch's process, after checking that the process really is that watch (its command line and start time), and waits up to 5 s. The watch then kills its running check with the check's whole process group.
 
 - **Exit codes:** 0 when the watch stopped; 1 when it was not running, or was still running after 5 s.
-- **Stopping a dead watch** clears its stale `.run` and still exits 1.
+- **Stopping a dead watch** clears its stale `.run` and still exits 1. A stale `.run` is renamed aside before it is deleted, so it can never remove the lock of a watch that took it over meanwhile.
 - **Stopping one of your own watches wakes you:** the session that armed it gets its exit (143) as a notification. That wake is expected; ignore it.
 
 ## Re-arm after a compaction or in a new session

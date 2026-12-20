@@ -29,7 +29,7 @@ run "$M" --state "$ST"
 eq "$rc" 0
 eq "$out" ""
 [ -n "$(js .last_check "$ST")" ] && ok || bad "no last_check"
-has "$(ghcalls)" "notifications?participating=true"
+has "$(ghcalls)" "notifications?all=true&participating=true"
 
 CASE="mentions, review requests, team mentions and assignments, one line each"
 state0
@@ -47,7 +47,7 @@ review_requested o/r #12: Add a flag
 team_mention o/s Discussion: Roadmap
 assign o/s #14: Crash on start
 mention o/s Commit: Bump"
-has "$(ghcalls)" "notifications?participating=true&since=$T0"
+has "$(ghcalls)" "notifications?all=true&participating=true&since=$T0"
 cmp -s "$ST" "$T/before" && ok || bad "the state changed on an event poll"
 eq "$(js .other "$ST.pending")" 1
 [ "$(js .last_check "$ST.pending")" != "$T0" ] && ok || bad "last_check did not move"
@@ -87,5 +87,19 @@ gh404 "api notifications"
 run "$M" --state "$ST"
 [ "$rc" -ne 0 ] && ok || bad "exit 0 on 404"
 eq "$(js .last_check "$ST")" "$T0"
+
+CASE="last_check comes from the first page's Date header; every page is read"
+state0
+# page DATE BODY: one page of `gh api -i` output.
+page() { printf "HTTP/2.0 200 OK\r\nDate: %s\r\nContent-Type: application/json\r\n\r\n%s" "$1" "$2"; }
+ghfix "api notifications" "$(page "Mon, 02 Feb 2026 03:04:05 GMT" "[$(n mention o/r Issue issues/1 One)]")
+$(page "Mon, 02 Feb 2026 03:04:06 GMT" "[$(n assign o/r Issue issues/2 Two)]")"
+run "$M" --state "$ST"
+eq "$rc" 0
+eq "$out" "mention o/r #1: One
+assign o/r #2: Two"
+eq "$(js .last_check "$ST.pending")" "2026-02-02T03:04:05Z"
+has "$(ghcalls)" "api -i --paginate notifications?"
+rm -f "$ST.pending"
 
 finish

@@ -3,8 +3,8 @@
 # something to act on. Run it with Bash run_in_background: its exit is the one
 # notification that wakes the session, so the session wakes once per real event.
 #
-# Usage: quietwatch [--name NAME] [--every SECS] [--fails N] [--for DUR] [--confirm N]
-#                   [--diff] [--once] -- CMD [ARG...]
+# Usage: quietwatch [--name NAME] [--every SECS] [--fails N] [--for DUR] [--timeout SECS]
+#                   [--confirm N] [--diff] [--once] -- CMD [ARG...]
 #        quietwatch ls          every watch: live, orphaned, dead, or how it last exited
 #        quietwatch stop NAME   TERM a live watch and wait up to 5 s for it to exit
 #   Event mode (default): CMD prints one line per thing worth acting on and
@@ -17,8 +17,10 @@
 #     The exit-0 first line then names the first poll of the confirming run.
 #   A poll where CMD exits non-zero is a failure and its output is ignored;
 #     --fails failures in a row (default 6) end the watch: exit 2, stderr tail printed.
+#   --timeout: a poll that runs longer (default 600 s, and never past the deadline)
+#     is killed with its whole process group and counts as a failed poll.
 #   --for: deadline, default 7d (units s m h d). Reached quietly: exit 3.
-#   --every: poll interval in seconds, default 300.
+#   --every: poll interval in seconds (a positive number), default 300.
 #   --once: one poll; prints the events, or "no changes"; exits. Skips the registry.
 #   --name NAME ([a-z0-9][a-z0-9._-]*): register the watch in
 #     ${QUIETWATCH_HOME:-~/.claude/quietwatch}/NAME/.run; on exit, NAME/last
@@ -32,11 +34,28 @@ ROOT=${QUIETWATCH_HOME:-$HOME/.claude/quietwatch}
 
 usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$src"; }
 rd() { cat "$1" 2>/dev/null; }
-utc_at() { date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 valid_name() { case $1 in '' | [![:lower:][:digit:]]* | *[![:lower:][:digit:]._-]*) return 1 ;; esac; }
 alive() { case $1 in '' | *[!0-9]*) return 1 ;; esac; ps -p "$1" >/dev/null 2>&1; }
-# is_qw PID: PID is alive and is a quietwatch process (not a recycled pid).
-is_qw() { alive "$1" && case $(ps -p "$1" -o command= 2>/dev/null) in *quietwatch*) true ;; *) false ;; esac; }
+lstart() { LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null; } # the same text from any shell
+# is_qw NAME PID [LSTART]: PID is alive, runs quietwatch --name NAME, and started at LSTART
+# (when recorded), so a recycled pid or another process never passes.
+is_qw() {
+  alive "$2" || return 1
+  case $(ps -ww -o command= -p "$2" 2>/dev/null) in
+    *quietwatch*" --name $1 "* | *quietwatch*" --name $1") ;;
+    *) return 1 ;;
+  esac
+  [ -z "${3-}" ] || [ "$(lstart "$2")" = "$3" ]
+}
+# clear_stale RUN PID: move a stale lock aside (rename is atomic), then delete it. A lock that
+# no longer holds PID changed hands meanwhile: it is put back. Returns 0 when RUN is cleared.
+clear_stale() {
+  local aside=$1.stale.$$
+  mv "$1" "$aside" 2>/dev/null || return 0
+  if [ "$(rd "$aside/pid")" = "$2" ]; then rm -rf "$aside"; return 0; fi
+  [ -e "$1" ] || mv "$aside" "$1"
+  return 1
+}
 row() { printf '%-24s %-11s %-7s %-21s %-6s %s\n' "$@"; }
 
 cmd_ls() {
@@ -47,7 +66,7 @@ cmd_ls() {
     if [ -d "$d/.run" ]; then
       pid=$(rd "$d/.run/pid") at=$(rd "$d/.run/started") every=$(rd "$d/.run/every")
       cmd=$(rd "$d/.run/cmd") owner=$(rd "$d/.run/owner_pid")
-      if ! is_qw "$pid"; then st=dead
+      if ! is_qw "$n" "$pid" "$(rd "$d/.run/lstart")"; then st=dead
       elif [ -n "$owner" ] && ! alive "$owner"; then st=orphaned
       else st=live; fi
     elif [ -f "$d/last" ]; then
@@ -68,11 +87,10 @@ cmd_ls() {
 
 cmd_stop() {
   valid_name "${1-}" || qw_usage "usage: quietwatch stop NAME"
-  local run=$ROOT/$1/.run pid i=0
-  pid=$(rd "$run/pid")
-  if ! is_qw "$pid"; then
-    if [ -n "$pid" ] && [ -d "$run" ]; then
-      rm -rf "$run"
+  local run=$ROOT/$1/.run pid ls i=0
+  pid=$(rd "$run/pid") ls=$(rd "$run/lstart")
+  if ! is_qw "$1" "$pid" "$ls"; then
+    if [ -n "$pid" ] && [ -d "$run" ] && clear_stale "$run" "$pid"; then
       echo "quietwatch: $1 is not running (removed the stale lock of pid $pid)"
     else
       echo "quietwatch: $1 is not running"
@@ -80,8 +98,8 @@ cmd_stop() {
     exit 1
   fi
   kill -TERM "$pid" 2>/dev/null
-  while is_qw "$pid" && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
-  if is_qw "$pid"; then echo "quietwatch: $1 (pid $pid) is still running 5 s after TERM"; exit 1; fi
+  while is_qw "$1" "$pid" "$ls" && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+  if is_qw "$1" "$pid" "$ls"; then echo "quietwatch: $1 (pid $pid) is still running 5 s after TERM"; exit 1; fi
   echo "quietwatch: stopped $1 (pid $pid)"
 }
 
@@ -90,13 +108,14 @@ case ${1-} in
   stop) shift; cmd_stop "$@"; exit 0 ;;
 esac
 
-every=300 fails_max=6 dur=7d diff_mode=0 once=0 name="" confirm=1
+every=300 fails_max=6 dur=7d diff_mode=0 once=0 name="" confirm=1 timeout=600
 need() { [ "$1" -ge 2 ] || qw_die "$2 needs a value (see --help)" 64; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --every) need $# "$1"; every=$2; shift 2 ;;
     --fails) need $# "$1"; fails_max=$2; shift 2 ;;
     --for) need $# "$1"; dur=$2; shift 2 ;;
+    --timeout) need $# "$1"; timeout=$2; shift 2 ;;
     --confirm) need $# "$1"; confirm=$2; shift 2 ;;
     --name) need $# "$1"; name=$2; shift 2 ;;
     --diff) diff_mode=1; shift ;;
@@ -107,7 +126,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ $# -gt 0 ] || { echo "quietwatch: no check command (see --help)" >&2; exit 64; }
-case $every in '' | *[!0-9.]* | *.*.*) qw_die "bad --every: $every (seconds)" 64 ;; esac
+e=${every//[0.]/} # empty for 0, 0.0 or .
+case $every in '' | *[!0-9.]* | *.*.*) e="" ;; esac
+[ -n "$e" ] || qw_die "bad --every: $every (a positive number of seconds)" 64
+case $timeout in '' | *[!0-9]* | 0) qw_die "bad --timeout: $timeout (a positive number of seconds)" 64 ;; esac
 case $fails_max in '' | *[!0-9]* | 0) qw_die "bad --fails: $fails_max" 64 ;; esac
 case $confirm in '' | *[!0-9]* | 0) qw_die "bad --confirm: $confirm" 64 ;; esac
 secs=$(qw_secs "$dur") || qw_die "bad --for: $dur (use 90, 90s, 5m, 2h or 7d)" 64
@@ -126,49 +148,66 @@ if [ -n "$name" ] && [ $once -eq 0 ]; then
     mkdir "$run" 2>/dev/null && { locked=1; break; }
     pid=$(rd "$run/pid")
     [ -n "$pid" ] || { sleep 1; pid=$(rd "$run/pid"); } # a watch that is starting up
-    if is_qw "$pid"; then
+    if is_qw "$name" "$pid" "$(rd "$run/lstart")"; then
       echo "quietwatch: $name is already running (pid $pid since $(rd "$run/started"))"
       exit 75
     fi
     echo "quietwatch: $name: taking over the stale lock of pid ${pid:-unknown}" >&2
-    rm -rf "$run"
+    clear_stale "$run" "$pid" || true
   done
   [ $locked -eq 1 ] || qw_die "cannot take the lock $run"
   echo "$$" >"$run/pid"
+  lstart $$ >"$run/lstart"
   qw_now >"$run/started"
   printf '%s\n' "$cmdline" >"$run/cmd"
   echo "$every" >"$run/every"
-  utc_at "$deadline" >"$run/deadline"
+  qw_utc "$deadline" >"$run/deadline"
   echo "$PWD" >"$run/cwd"
   [ -z "${CLAUDE_CODE_SESSION_ID-}" ] || echo "$CLAUDE_CODE_SESSION_ID" >"$run/session"
   [ -z "${CLAUDE_PID-}" ] || echo "$CLAUDE_PID" >"$run/owner_pid"
 fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/quietwatch.XXXXXX")
-kid="" last_line=""
+kid="" dog="" last_line="" timed_out=0
+main=$$
+# in_main: true in the watch itself. A child killed between its fork and its trap reset runs
+# these traps too, with the same $$; it must never remove the work dir or the lock.
+in_main() { [ "${BASHPID:-$(exec sh -c 'echo "$PPID"')}" = "$main" ]; }
 cleanup() {
   local rc=$?
-  [ -z "$kid" ] || kill "$kid" 2>/dev/null
+  in_main || return 0
+  [ -z "$kid" ] || kill -TERM -- "-$kid" 2>/dev/null
+  [ -z "$dog" ] || kill -TERM -- "-$dog" 2>/dev/null
   rm -rf "$work"
   [ $locked -eq 1 ] || return 0
-  rm -rf "$run"
+  [ "$(rd "$run/pid")" != "$$" ] || rm -rf "$run" # never a lock that changed hands
   printf 'exit=%s at=%s line=%s\nevery=%s\ncmd=%s\n' "$rc" "$(qw_now)" "$last_line" "$every" "$cmdline" |
     qw_write "$dir/last"
 }
 trap cleanup EXIT
 trap 'last_line="stopped by INT"; exit 130' INT
 trap 'last_line="stopped by TERM"; exit 143' TERM
+set -m # every background job gets its own process group, so a poll is killed whole
 
-# bgwait CMD...: run CMD in the background and wait, so a TERM is handled at once.
-bgwait() {
-  local r
-  "$@" &
+# poll SECS CMD...: run CMD in the background (a TERM is handled at once) and kill its
+# process group if it runs longer than SECS; that sets timed_out=1.
+poll() {
+  local t=$1 r
+  shift
+  rm -f "$work/timedout"
+  "$@" >"$work/out" 2>"$work/err" </dev/null &
   kid=$!
-  wait "$kid"
+  (sleep "$t"; : >"$work/timedout"; kill -TERM -- "-$kid"; sleep 2; kill -KILL -- "-$kid") >/dev/null 2>&1 &
+  dog=$!
+  wait "$kid" 2>/dev/null
   r=$?
-  kid=""
+  kill -TERM -- "-$dog" 2>/dev/null
+  wait "$dog" 2>/dev/null
+  kid="" dog="" timed_out=0
+  [ ! -e "$work/timedout" ] || [ $r -le 128 ] || timed_out=1
   return $r
 }
+nap() { sleep "$1" & kid=$!; wait "$kid" 2>/dev/null; kid=""; }
 # found TIME FILE: the exit-0 report; FILE holds what to print after the first line.
 found() {
   last_line=$(sed -n 1p "$3")
@@ -180,7 +219,10 @@ found() {
 fails=0 have_base=0 hits=0 hit_at=""
 while :; do
   started=$(qw_now)
-  if bgwait "$@" >"$work/out" 2>"$work/err" </dev/null; then
+  t=$((deadline - $(date +%s)))
+  [ $t -le "$timeout" ] || t=$timeout
+  [ $t -ge 1 ] || t=1
+  if poll "$t" "$@"; then
     fails=0
     if [ $diff_mode -eq 1 ]; then
       if [ $have_base -eq 0 ]; then
@@ -213,8 +255,10 @@ while :; do
     rc=$?
     fails=$((fails + 1))
     if [ $once -eq 1 ] || [ $fails -ge "$fails_max" ]; then
-      last_line="$fails failed poll(s) in a row, last exit $rc"
-      echo "quietwatch: $fails failed poll(s) in a row, last exit $rc:"
+      why="last exit $rc"
+      [ $timed_out -eq 0 ] || why="last one outlived --timeout (${t}s)"
+      last_line="$fails failed poll(s) in a row, $why"
+      echo "quietwatch: $fails failed poll(s) in a row, $why:"
       tail -5 "$work/err"
       exit 2
     fi
@@ -224,5 +268,5 @@ while :; do
     echo "quietwatch: deadline ($dur) reached with no change"
     exit 3
   fi
-  bgwait sleep "$every"
+  nap "$every"
 done

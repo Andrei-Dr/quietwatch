@@ -11,7 +11,8 @@
 #   State (JSON): {"last_check": "<UTC ISO>"}; other keys are kept. The first run
 #   initializes it silently. A poll that reports writes FILE.pending; run --ack once the
 #   lines are handled to apply it. A quiet poll writes FILE.
-# Reads notifications?participating=true since last_check: unread threads only.
+# Reads notifications?all=true&participating=true since last_check, read threads included,
+# so one you opened on GitHub before the poll still reports. last_check is GitHub's clock.
 # The gh token must read notifications (a classic token with the notifications or repo
 # scope): HTTP 403 or 404 exits 1 with a message. Any other gh failure exits non-zero.
 set -euo pipefail
@@ -36,20 +37,23 @@ done
 if [ $ack -eq 1 ]; then qw_ack "$state"; exit 0; fi
 [ ${#reasons[@]} -gt 0 ] || reasons=(review_requested mention team_mention assign)
 
-start=$(qw_now) # before the API call: the next last_check
-since=$start
+t0=$(qw_now) # the fallback when GitHub sends no Date header
+since=$t0
 [ ! -s "$state" ] || since=$(jq -r '.last_check // empty' "$state")
 [ -n "$since" ] || qw_die "no last_check in $state (delete it to start over)"
 
 rc=0
-raw=$(gh_get --paginate "notifications?participating=true&since=$since&per_page=100") || rc=$?
+raw=$(gh_get -i --paginate "notifications?all=true&participating=true&since=$since&per_page=100") || rc=$?
 case $rc in
   0) ;;
   43 | 44) qw_die "GitHub refused the notifications API (HTTP $((rc - 40 + 400))): the gh token needs the notifications or repo scope (gh auth refresh -s notifications)" ;;
   *) exit "$rc" ;;
 esac
+gh_dated "$raw" "$t0"
+# shellcheck disable=SC2154 # gh_date and gh_body are set by gh_dated (lib/github.sh)
+start=$gh_date raw=$gh_body # GitHub's clock at the call: the next last_check
 if [ ! -s "$state" ]; then # the first run: the call above only proves the token can read
-  jq -n --arg now "$start" '{last_check: $now}' | qw_write "$state"
+  jq -n --arg now "$start" '{last_check: $now}' | qw_json_write "$state"
   echo "initialized $state at $start" >&2
   exit 0
 fi
@@ -66,5 +70,5 @@ lines=$(jq -rs --argjson rs "$rs" --argjson rp "$rp" '
 
 ev=0
 [ -z "$lines" ] || ev=1
-jq --arg now "$start" '.last_check = $now' "$state" | gh_save "$state" "$ev"
+jq --arg now "$start" '.last_check = $now' "$state" | qw_save_state "$state" "$ev"
 [ -z "$lines" ] || printf '%s\n' "$lines"
