@@ -45,8 +45,12 @@ trap 'rm -rf "$tmp"' EXIT
 rc=0
 ops_bounded "$timeout" openssl "${args[@]}" </dev/null >"$tmp/out" 2>"$tmp/err" || rc=$?
 [ "$rc" -ne 143 ] || qw_die "$host:$port: no TLS answer within ${timeout}s"
-if [ "$rc" -ne 0 ]; then
-  e=$(sed -n '/./{p;q;}' "$tmp/err")
+# LibreSSL s_client exits 1 ("poll error") after a good handshake when stdin is /dev/null, so
+# whether a certificate came back decides, not the exit status.
+if ! grep -q -- '-----BEGIN CERTIFICATE-----' "$tmp/out"; then
+  [ "$rc" -ne 0 ] || qw_die "$host:$port: no certificate in the TLS answer"
+  e=$(grep -iE 'error|errno|refused|unknown|fail|timed out|no route' "$tmp/err" | head -n 1 || true)
+  [ -n "$e" ] || e=$(grep -v '^[[:space:]]*$' "$tmp/err" | tail -n 1 || true)
   qw_die "$host:$port: TLS handshake failed: ${e:-openssl exit $rc}"
 fi
 

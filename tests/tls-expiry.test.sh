@@ -10,6 +10,8 @@ case $1 in
       ok) printf 'CONNECTED(00000003)\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n---\n' ;;
       refused) echo 'connect: Connection refused' >&2; echo 'connect:errno=61' >&2; exit 1 ;;
       nocert) echo 'CONNECTED(00000003)' ;;
+      libressl) printf "CONNECTED(00000003)\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"; printf "depth=0 CN = t\npoll error\n" >&2; exit 1 ;;
+      noisy) printf "depth=0 CN = t\nverify return:1\n4C:error:0A000410:SSL routines:ssl3_read_bytes:sslv3 alert handshake failure\n" >&2; exit 1 ;;
       hang) exec sleep 30 ;;
     esac ;;
   x509)
@@ -56,6 +58,16 @@ CASE="a refused connection fails the poll"
 reset; echo refused >"$SSL_LOG.mode"
 run "$X" --host example.com
 [ "$rc" -ne 0 ] && ok || bad "exit 0"; eq "$out" ""; has "$err" "Connection refused"
+
+CASE="LibreSSL exits 1 (\"poll error\") after a good handshake: the certificate decides"
+reset; echo libressl >"$SSL_LOG.mode"
+run "$X" --host example.com
+eq "$rc" 0; eq "$out" ""
+
+CASE="the failure message is the error line, not the verify chatter"
+reset; echo noisy >"$SSL_LOG.mode"
+run "$X" --host example.com
+[ "$rc" -ne 0 ] && ok || bad "exit 0"; has "$err" "handshake failure"; lacks "$err" "depth=0"
 
 CASE="no certificate in the answer fails the poll"
 reset; echo nocert >"$SSL_LOG.mode"
