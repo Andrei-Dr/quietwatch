@@ -1,5 +1,65 @@
 #!/usr/bin/env bash
-# gh-releases: a quietwatch check. Not built yet.
-case ${1-} in -h | --help) echo "usage: gh-releases (not built yet)"; exit 0 ;; esac
-echo "gh-releases: not built yet" >&2
-exit 70
+# gh-releases: a quietwatch check for new GitHub releases. One line per repo with a new one:
+#   OWNER/REPO released TAG: <name>
+#
+# Usage: gh-releases --repo OWNER/REPO... --state FILE [--prerelease] [--ack]
+#   --repo: repeatable; every repo shares the one state file.
+#   --prerelease: the newest release that is not a draft (prereleases included), instead
+#     of the latest full release.
+#   State (JSON): {"tags": {"OWNER/REPO": "TAG"}}; other keys and repos are kept. The first
+#   sight of a repo is a silent baseline. A repo with no release yet is recorded as "", so
+#   its first release reports. A poll that reports writes FILE.pending; run --ack once the
+#   lines are handled to apply it. A quiet poll writes FILE.
+# Exits non-zero on a gh failure (a repo without releases is not one).
+set -euo pipefail
+src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
+lib=$(cd "$(dirname "$src")" && pwd)/lib
+. "$lib/qw.sh"
+. "$lib/github.sh"
+
+usage="usage: gh-releases --repo OWNER/REPO... --state FILE [--prerelease] [--ack]"
+repos=() state="" pre=0 ack=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --repo) [ $# -ge 2 ] || qw_usage "$usage"; repos+=("$2"); shift 2 ;;
+    --state) [ $# -ge 2 ] || qw_usage "$usage"; state=$2; shift 2 ;;
+    --prerelease) pre=1; shift ;;
+    --ack) ack=1; shift ;;
+    -h | --help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$src"; exit 0 ;;
+    *) qw_usage "$usage" ;;
+  esac
+done
+[ -n "$state" ] && [ ${#repos[@]} -gt 0 ] || qw_usage "$usage"
+if [ $ack -eq 1 ]; then qw_ack "$state"; exit 0; fi
+
+old='{}'
+[ ! -s "$state" ] || old=$(cat "$state")
+tags=$(jq -c '.tags // {}' <<<"$old")
+out=""
+for r in "${repos[@]}"; do
+  rc=0
+  if [ $pre -eq 1 ]; then
+    rel=$(gh_get "repos/$r/releases?per_page=5" --jq \
+      '([.[] | select(.draft | not)][0] // {}) | [.tag_name // "", .name // ""] | @tsv') || rc=$?
+  else
+    rel=$(gh_get "repos/$r/releases/latest" --jq '[.tag_name // "", .name // ""] | @tsv') || rc=$?
+  fi
+  case $rc in
+    0) ;;
+    44) rel="" ;; # no release yet
+    43) qw_die "GitHub refused repos/$r/releases (HTTP 403): no access, or rate limited" ;;
+    *) exit "$rc" ;;
+  esac
+  tag=${rel%%$'\t'*} name=""
+  case $rel in *$'\t'*) name=${rel#*$'\t'} ;; esac
+  was=$(jq -r --arg r "$r" 'if has($r) then "=" + .[$r] else "" end' <<<"$tags")
+  if [ -n "$was" ] && [ -n "$tag" ] && [ "${was#=}" != "$tag" ]; then
+    out+="$r released $tag: ${name:-$tag}"$'\n'
+  fi
+  tags=$(jq -c --arg r "$r" --arg t "$tag" '.[$r] = $t' <<<"$tags")
+done
+
+ev=0
+[ -z "$out" ] || ev=1
+jq --argjson t "$tags" '.tags = $t' <<<"$old" | gh_save "$state" "$ev"
+[ -z "$out" ] || printf '%s' "$out"
