@@ -17,8 +17,8 @@ $Q/quietwatch stop NAME                # stop a live watch
 | exit | meaning | next step |
 |---|---|---|
 | 0 | the check reported something (with `--diff`: its output changed) | handle it, `--ack` the check if it has one, re-arm |
-| 2 | `--fails` polls in a row failed or outlived `--timeout` (default 6), or the deadline came while polls were failing | fix the check (auth, network), re-arm |
-| 3 | the `--for` deadline passed (default 7d) and the last poll succeeded quietly | re-arm if still wanted; for a deploy window this means "clean" |
+| 2 | `--fails` polls in a row failed or outlived `--timeout` (default 6), or the deadline came while polls were failing or before any finished | fix the check (auth, network), re-arm |
+| 3 | the `--for` deadline passed (default 7d) and the last poll that finished succeeded quietly | re-arm if still wanted; for a deploy window this means "clean" |
 | 75 | a watch with this `--name` is already running | leave it; don't start a second one |
 
 It polls every 300 s by default. Test a check with `--once` before arming it. A watch's state and its handling contract (`contract.md`: what to do when it fires) live in `~/.claude/quietwatch/NAME/`, never in /tmp.
