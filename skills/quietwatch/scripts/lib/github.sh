@@ -30,7 +30,7 @@ gh_get() {
 # An empty FROM or TO means the branch did not exist (the feed's all-zero sha).
 gh_moved_by_me() {
   local z=0000000000000000000000000000000000000000 feed
-  feed=$(gh api "repos/$1/activity?ref=refs/heads/$2&per_page=100") || return 2
+  feed=$(gh api "repos/$1/activity?ref=$(gh_enc "refs/heads/$2")&per_page=100") || return 2
   jq -e --arg from "${3:-$z}" --arg to "${4:-$z}" --arg me "$5" '
     length > 0 and .[0].after == $to and
     (reduce .[] as $a ({ok: true, done: false};
@@ -39,3 +39,6 @@ gh_moved_by_me() {
       elif $a.before == $from then {ok: true, done: true}
       else . end) | .ok and .done)' <<<"$feed" >/dev/null || return 1
 }
+
+# gh_enc NAME: NAME with each /-separated part URL-encoded, for a branch in a path or query.
+gh_enc() { jq -rn --arg s "$1" '$s | split("/") | map(@uri) | join("/")'; }

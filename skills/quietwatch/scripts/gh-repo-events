@@ -64,7 +64,7 @@ out=""
 add() { [ -z "$1" ] || out+="$1"$'\n'; }
 # head_of BRANCH: its head sha, or "" when it does not exist (matching-refs is a prefix match).
 head_of() {
-  gh api "repos/$repo/git/matching-refs/heads/$1" | jq -r --arg r "refs/heads/$1" '.[] | select(.ref == $r) | .object.sha'
+  gh api "repos/$repo/git/matching-refs/heads/$(gh_enc "$1")" | jq -r --arg r "refs/heads/$1" '.[] | select(.ref == $r) | .object.sha'
 }
 # mine BRANCH FROM TO: 0 when you made every move of BRANCH from FROM to TO, 1 otherwise.
 mine() {

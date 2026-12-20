@@ -223,6 +223,21 @@ review comment on PR #1 by erin
 review on PR #1 by erin: APPROVED"
 rm -f "$ST.pending"
 
+CASE="branch names are URL-encoded in the refs and activity calls"
+base
+prs
+feeds
+printf '{"prs": {}, "main": "%s", "branches": {"feat/a#1": "%s"}, "last_check": "2026-01-01T00:00:00Z"}\n' "$M1" "$R1" >"$ST"
+ghfix "api repos/$R/git/matching-refs/heads/feat/a%231" "[{\"ref\":\"refs/heads/feat/a#1\",\"object\":{\"sha\":\"$R2\"}}]"
+ghfix "api repos/$R/activity?ref=refs/heads/feat/a%231&per_page=100" \
+  "[{\"activity_type\":\"push\",\"actor\":{\"login\":\"erin\"},\"before\":\"$R1\",\"after\":\"$R2\"}]"
+run "$G" --repo $R --state "$ST" --branch "feat/a#1"
+eq "$rc" 0
+eq "$out" "feat/a#1 moved to 5e00002"
+has "$(ghcalls)" "matching-refs/heads/feat/a%231"
+has "$(ghcalls)" "ref=refs/heads/feat/a%231&"
+rm -f "$ST.pending"
+
 CASE="a bot's PR is skipped and never stored; a PR you opened is stored silently"
 base
 state0
