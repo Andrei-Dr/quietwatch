@@ -176,6 +176,7 @@ in_main() { [ "${BASHPID:-$(exec sh -c 'echo "$PPID"')}" = "$main" ]; }
 cleanup() {
   local rc=$?
   in_main || return 0
+  set +m # no job notices ("[1]+ Terminated: 15 ...", bash 3.2) on stderr, which the wake shows
   [ -z "$kid" ] || kill -TERM -- "-$kid" 2>/dev/null
   [ -z "$dog" ] || kill -TERM -- "-$dog" 2>/dev/null
   rm -rf "$work"
@@ -185,8 +186,8 @@ cleanup() {
     qw_write "$dir/last"
 }
 trap cleanup EXIT
-trap 'last_line="stopped by INT"; exit 130' INT
-trap 'last_line="stopped by TERM"; exit 143' TERM
+trap 'set +m; last_line="stopped by INT"; exit 130' INT
+trap 'set +m; last_line="stopped by TERM"; exit 143' TERM
 set -m # every background job gets its own process group, so a poll is killed whole
 
 # poll SECS CMD...: run CMD in the background (a TERM is handled at once) and kill its

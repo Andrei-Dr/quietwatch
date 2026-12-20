@@ -202,6 +202,7 @@ has "$out" "stopped w1"
 waitgone "$H/w1/.run"
 [ -e "$H/w1/.run" ] && bad ".run left behind" || ok
 has "$(head -1 "$H/w1/last")" "exit=143 at=20"
+lacks "$(cat "$T/w1.out")" "Terminated"
 has "$(row "$("$QW" ls)" w1)" "exited 143"
 
 CASE="stop on a watch that is not running exits 1"
