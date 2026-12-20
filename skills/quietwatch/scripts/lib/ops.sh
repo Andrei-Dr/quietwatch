@@ -57,7 +57,8 @@ ops_bounded() {
     trap '[ -z "$s" ] || kill "$s" 2>/dev/null; exit 0' TERM
     sleep "$secs" &
     s=$!
-    wait "$s" && kill -TERM "$pid" 2>/dev/null
+    # Only while this script lives: until it reaps CMD, CMD's PID can't be reused.
+    wait "$s" && kill -0 "$$" && kill -TERM "$pid" 2>/dev/null
   ) >/dev/null 2>&1 </dev/null &
   wd=$!
   wait "$pid" || rc=$?
