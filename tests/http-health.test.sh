@@ -5,6 +5,7 @@ fake curl <<'EOF'
 #!/usr/bin/env bash
 L=$CURL_LOG
 printf '%s\n' "$*" >>"$L.argv"
+printf '%s' "$1" >"$L.first"
 o='' w='' k=0
 while [ $# -gt 0 ]; do
   case $1 in
@@ -34,6 +35,7 @@ eq "$rc" 0; eq "$out" ""
 has "$(cat "$CURL_LOG.conf")" "url = \"$U\""
 lacks "$(cat "$CURL_LOG.argv")" "$U"
 has "$(cat "$CURL_LOG.argv")" "-K -"
+eq "$(cat "$CURL_LOG.first")" "-q"
 eq "$(cat "$CURL_LOG.maxtime")" 10
 eq "$(cat "$T/metrics")" "http_status 200
 http_ms 84"

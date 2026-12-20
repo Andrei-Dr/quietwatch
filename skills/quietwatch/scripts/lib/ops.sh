@@ -25,7 +25,7 @@ ops_oneline() {
   case $1 in *$'\n'* | *$'\r'*) return 1 ;; esac
 }
 
-# ops_curl_conf KEY VALUE [KEY VALUE]...: print a curl config for `curl -K -`, so a URL or header
+# ops_curl_conf KEY VALUE [KEY VALUE]...: print a curl config for `curl -q -K -` (-q first, so ~/.curlrc is ignored), so a URL or header
 # that carries a secret never reaches argv. Check each VALUE with ops_oneline first.
 ops_curl_conf() {
   while [ $# -ge 2 ]; do

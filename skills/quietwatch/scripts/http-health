@@ -58,7 +58,7 @@ for h in ${hdr[@]+"${hdr[@]}"}; do conf+=(header "$h"); done
 
 rc=0
 w=$(ops_curl_conf "${conf[@]}" |
-  curl -sS --max-time "$timeout" -o "$tmp/body" -w '%{http_code} %{time_total}' -K - 2>"$tmp/err") || rc=$?
+  curl -q -sS --max-time "$timeout" -o "$tmp/body" -w '%{http_code} %{time_total}' -K - 2>"$tmp/err") || rc=$?
 
 if [ "$rc" -ne 0 ]; then
   case $rc in
