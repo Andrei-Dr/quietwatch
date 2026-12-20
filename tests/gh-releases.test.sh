@@ -15,6 +15,7 @@ eq "$rc" 64
 CASE="the first sight of a repo is a silent baseline, with or without releases"
 latest o/r v1 "One"
 gh404 "api repos/o/s/releases/latest"
+ghfix "api repos/o/s" "{\"full_name\":\"o/s\"}"
 run "$G" --repo o/r --repo o/s --state "$ST"
 eq "$rc" 0
 eq "$out" ""
@@ -64,5 +65,23 @@ ghfix "api repos/o/r/releases/latest" '' 1 "gh: Server Error (HTTP 502)"
 run "$G" --repo o/r --state "$ST"
 [ "$rc" -ne 0 ] && ok || bad "exit 0 on a gh failure"
 [ -e "$ST.pending" ] && bad "pending written" || ok
+
+CASE="a 404 on a repo seen the first time checks the repo; missing or no access exits 1"
+ghreset
+gh404 "api repos/o/gone/releases/latest"
+gh404 "api repos/o/gone"
+cp "$ST" "$T/before"
+run "$G" --repo o/gone --state "$ST"
+eq "$rc" 1
+has "$err" "o/gone: no such repo or no access"
+cmp -s "$ST" "$T/before" && ok || bad "the state changed"
+[ -e "$ST.pending" ] && bad "pending written" || ok
+
+CASE="a 404 on a repo already in the state is no release, with no repo check"
+ghreset
+gh404 "api repos/o/s/releases/latest"
+run "$G" --repo o/s --state "$ST"
+eq "$rc" 0
+eq "$(ghcalls | grep -c "^api repos/o/s$")" 0
 
 finish

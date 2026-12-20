@@ -126,7 +126,7 @@ $Q/gh-releases --repo OWNER/REPO... --state FILE [--prerelease] [--ack]
 | `OWNER/REPO released TAG: NAME` | a new latest release (the tag stands in when the release has no name) |
 
 - **Source:** it reads `releases/latest`, the newest full release. With `--prerelease`, it takes the newest release that is not a draft, prereleases included.
-- **One state file for every repo:** `{"tags": {"OWNER/REPO": "TAG"}}`. The first sight of a repo is a silent baseline. A repo without releases is stored as `""`, so its first release reports.
+- **One state file for every repo:** `{"tags": {"OWNER/REPO": "TAG"}}`. The first sight of a repo is a silent baseline. A repo without releases is stored as `""`, so its first release reports. A repo that answers 404 on its first sight is checked: if the repo itself is missing or out of reach, the check exits 1 with `no such repo or no access`.
 - **Slow cadence:** releases are rare, so `--every 3600` is plenty.
 
 ```bash

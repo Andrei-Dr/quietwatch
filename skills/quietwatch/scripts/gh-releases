@@ -10,7 +10,9 @@
 #   sight of a repo is a silent baseline. A repo with no release yet is recorded as "", so
 #   its first release reports. A poll that reports writes FILE.pending; run --ack once the
 #   lines are handled to apply it. A quiet poll writes FILE.
-# Exits non-zero on a gh failure (a repo without releases is not one).
+# Exits non-zero on a gh failure (a repo without releases is not one). A repo that answers
+# 404 the first time it is seen is checked: missing or out of reach exits 1, so a typo in
+# --repo fails at once instead of waiting forever for a "first release".
 set -euo pipefail
 src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
 lib=$(cd "$(dirname "$src")" && pwd)/lib
@@ -44,15 +46,26 @@ for r in "${repos[@]}"; do
   else
     rel=$(gh_get "repos/$r/releases/latest" --jq '[.tag_name // "", .name // ""] | @tsv') || rc=$?
   fi
+  was=$(jq -r --arg r "$r" 'if has($r) then "=" + .[$r] else "" end' <<<"$tags")
   case $rc in
     0) ;;
-    44) rel="" ;; # no release yet
+    44) # no release yet, or no such repo: the first sight of a repo tells them apart
+      rel=""
+      if [ -z "$was" ]; then
+        rc=0
+        gh_get "repos/$r" >/dev/null || rc=$?
+        case $rc in
+          0) ;;
+          43 | 44) qw_die "$r: no such repo or no access (HTTP $((rc - 40 + 400)))" ;;
+          *) exit "$rc" ;;
+        esac
+      fi
+      ;;
     43) qw_die "GitHub refused repos/$r/releases (HTTP 403): no access, or rate limited" ;;
     *) exit "$rc" ;;
   esac
   tag=${rel%%$'\t'*} name=""
   case $rel in *$'\t'*) name=${rel#*$'\t'} ;; esac
-  was=$(jq -r --arg r "$r" 'if has($r) then "=" + .[$r] else "" end' <<<"$tags")
   if [ -n "$was" ] && [ -n "$tag" ] && [ "${was#=}" != "$tag" ]; then
     out+="$r released $tag: ${name:-$tag}"$'\n'
   fi
