@@ -41,7 +41,7 @@ When `QW_METRICS` names a file, a check appends `KEY VALUE` lines for what it me
 
 Target bash 3.2 (macOS `/bin/bash`) and both BSD and GNU tools.
 
-- No associative arrays, `mapfile`, `${x,,}`, `date -d`, `sed -i`, `grep -P`, `readlink -f`, `timeout` or `flock`.
+- No associative arrays, `mapfile`, `${x,,}`, `date -d` (except as the fallback after BSD `date -r`, as `qw_utc` does), `sed -i`, `grep -P`, `readlink -f`, `timeout` or `flock`.
 - Bound every network call: `curl --max-time`, `PGCONNECT_TIMEOUT`, `dig +time=N +tries=N`.
 - Expand a possibly empty array as `${a[@]+"${a[@]}"}` under `set -u`.
 
@@ -59,10 +59,12 @@ src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *
 | `qw_die MSG [CODE]` | print `<check>: MSG` to stderr, exit CODE (default 1) |
 | `qw_usage TEXT` | print usage to stderr, exit 64 |
 | `qw_now` | the UTC time, `2026-01-02T03:04:05Z` |
+| `qw_utc EPOCH` | that epoch time in UTC, same format |
 | `qw_secs DUR` | `90`, `5m`, `2h`, `7d` in seconds |
 | `qw_secret NAME` | the value of environment variable NAME; exit 64 if unset |
 | `qw_curl_header NAME VALUE ARGS...` | curl with a header that never reaches argv |
 | `qw_write FILE` | write stdin to FILE atomically |
+| `qw_save_state FILE EVENTS` | the end of a poll: stdin to `FILE.pending` if EVENTS is 1, else to `FILE` |
 | `qw_pending_write FILE`, `qw_ack FILE` | the `--ack` protocol above |
 | `qw_metric KEY VALUE` | record a measurement when `QW_METRICS` is set |
 

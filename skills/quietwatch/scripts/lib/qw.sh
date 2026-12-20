@@ -19,6 +19,9 @@ qw_usage() {
 # qw_now: the current UTC time, 2026-01-02T03:04:05Z.
 qw_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
+# qw_utc EPOCH: that time in UTC, 2026-01-02T03:04:05Z (BSD date -r, else GNU date -d @).
+qw_utc() { date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
+
 # qw_secs DUR: 90, 90s, 5m, 2h or 7d in seconds. Returns 1 on a bad duration.
 qw_secs() {
   local n u
@@ -61,6 +64,16 @@ qw_write() {
 # a poll that reports events writes the new state to FILE.pending and leaves FILE alone;
 # qw_ack FILE applies it after the events were handled (its top-level keys replace FILE's).
 qw_pending_write() { qw_write "$1.pending"; }
+
+# qw_save_state FILE EVENTS: write stdin to FILE.pending when EVENTS is 1 (the poll reported
+# something); otherwise to FILE, dropping a stale FILE.pending (a quiet poll moves the cursor).
+qw_save_state() {
+  if [ "$2" = 1 ]; then
+    qw_pending_write "$1"
+  else
+    qw_write "$1" && rm -f "$1.pending"
+  fi
+}
 
 qw_ack() {
   if [ ! -s "$1.pending" ]; then
