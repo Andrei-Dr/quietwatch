@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# quietwatch: run a check command on an interval and stay silent until there is
+# something to act on. Run it with Bash run_in_background: its exit is the one
+# notification that wakes the session, so the session wakes once per real event.
+#
+# Usage: quietwatch [--every SECS] [--fails N] [--for DUR] [--diff] [--once] -- CMD [ARG...]
+#   Event mode (default): CMD prints one line per thing worth acting on and
+#     nothing otherwise. Non-empty stdout ends the watch: exit 0, output printed.
+#   --diff: the first successful output is the baseline; a later output that
+#     differs ends the watch: exit 0, diff printed. For snapshot-style checks.
+#   A poll where CMD exits non-zero is a failure and its output is ignored;
+#     --fails failures in a row (default 6) end the watch: exit 2, stderr tail printed.
+#   --for: deadline, default 7d (units s m h d). Reached quietly: exit 3.
+#   --every: poll interval in seconds, default 300.
+#   --once: one poll; prints the events, or "no changes"; exits.
+# On exit 0 the first line is "quietwatch: change found by the poll started at <UTC>".
+# Use that time as the check's next "since", so nothing posted meanwhile is lost.
+set -u
+
+every=300
+fails_max=6
+dur=7d
+diff_mode=0
+once=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --every) every=$2; shift 2 ;;
+    --fails) fails_max=$2; shift 2 ;;
+    --for) dur=$2; shift 2 ;;
+    --diff) diff_mode=1; shift ;;
+    --once) once=1; shift ;;
+    --) shift; break ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    *) break ;;
+  esac
+done
+[ $# -gt 0 ] || { echo "quietwatch: no check command (see --help)" >&2; exit 64; }
+
+to_secs() {
+  local n=${1%[smhd]}
+  case "$1" in
+    *d) echo $((n * 86400)) ;;
+    *h) echo $((n * 3600)) ;;
+    *m) echo $((n * 60)) ;;
+    *) echo "$n" ;;
+  esac
+}
+
+deadline=$(( $(date +%s) + $(to_secs "$dur") ))
+work=$(mktemp -d "${TMPDIR:-/tmp}/quietwatch.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+fails=0
+have_base=0
+
+while :; do
+  started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  if "$@" >"$work/out" 2>"$work/err"; then
+    fails=0
+    if [ $diff_mode -eq 1 ]; then
+      if [ $have_base -eq 0 ]; then
+        cp "$work/out" "$work/base"
+        have_base=1
+        if [ $once -eq 1 ]; then echo "baseline:"; cat "$work/base"; exit 0; fi
+      elif ! cmp -s "$work/base" "$work/out"; then
+        echo "quietwatch: change found by the poll started at $started"
+        diff "$work/base" "$work/out"
+        exit 0
+      fi
+    elif [ -s "$work/out" ]; then
+      echo "quietwatch: change found by the poll started at $started"
+      cat "$work/out"
+      exit 0
+    fi
+    if [ $once -eq 1 ]; then echo "no changes"; exit 0; fi
+  else
+    rc=$?
+    fails=$((fails + 1))
+    if [ $once -eq 1 ] || [ $fails -ge "$fails_max" ]; then
+      echo "quietwatch: $fails failed poll(s) in a row, last exit $rc:"
+      tail -5 "$work/err"
+      exit 2
+    fi
+  fi
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    echo "quietwatch: deadline ($dur) reached with no change"
+    exit 3
+  fi
+  sleep "$every"
+done

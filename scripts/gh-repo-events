@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# gh-repo-events: a quietwatch check for one GitHub repo. Prints one line per
+# thing that changed since the state file was written, and nothing otherwise.
+#
+# Usage: gh-repo-events --repo OWNER/REPO --state FILE [--init] [--ignore LOGIN]... [--bots]
+#   State (JSON): {"prs": {"<n>": {"head": "<sha>"}}, "main": "<sha>",
+#                  "last_check": "<UTC ISO>"}. Other keys are left alone.
+#   --init writes prs, main and last_check from the repo as it is now.
+#   --ignore LOGIN: also skip this author (repeatable). Bots (logins ending in [bot], and
+#   app/<name> PR authors) are skipped unless --bots is given.
+# Reports, by anyone except the gh user (your own reviews never wake you):
+#   new PRs, new PR heads, PRs closed or merged, main moving, new issues,
+#   issue and PR comments, PR reviews and inline review comments since last_check.
+# Exits non-zero on any gh failure; quietwatch counts that as a failed poll.
+set -euo pipefail
+
+repo=""
+state=""
+init=0
+ignore=()
+bots=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --repo) repo=$2; shift 2 ;;
+    --state) state=$2; shift 2 ;;
+    --init) init=1; shift ;;
+    --ignore) ignore+=("$2"); shift 2 ;;
+    --bots) bots=1; shift ;;
+    *) echo "gh-repo-events: unknown argument $1" >&2; exit 64 ;;
+  esac
+done
+if [ -z "$repo" ] || [ -z "$state" ]; then
+  echo "usage: gh-repo-events --repo OWNER/REPO --state FILE [--init] [--ignore LOGIN]... [--bots]" >&2
+  exit 64
+fi
+
+me=$(gh api user --jq .login)
+skip=$(jq -cn --arg me "$me" '$ARGS.positional + [$me]' --args "${ignore[@]+"${ignore[@]}"}")
+# keep(skip): the login is not listed, and is not a bot unless --bots was given.
+def_keep="def keep(\$s): . as \$l | (\$s | index(\$l)) == null and ($bots == 1 or ((\$l | endswith(\"[bot]\")) or (\$l | startswith(\"app/\")) | not));"
+keep="keep($skip)"
+
+# --limit: the default 30 would drop older PRs from the list and report them closed.
+# Filtered once, here, so --init, new heads and "closed" all see the same PRs: a skipped (bot) PR
+# is never stored, so its closing never wakes you. Bots and --ignore only, not you: someone else
+# pushing to your PR must still wake you.
+prs=$(gh pr list -R "$repo" --state open --limit 1000 --json number,headRefOid,title,author |
+  jq -c --argjson s "$(jq -c --arg me "$me" 'map(select(. != $me))' <<<"$skip")" "$def_keep"' map(select(.author.login | keep($s)))')
+main=$(gh api "repos/$repo/commits/main" --jq .sha)
+
+if [ $init -eq 1 ]; then
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  mkdir -p "$(dirname "$state")"
+  [ -s "$state" ] || echo '{}' >"$state"
+  tmp=$(mktemp "$state.XXXXXX")
+  jq --argjson prs "$prs" --arg main "$main" --arg now "$now" '
+    .prs = ($prs | map({key: (.number | tostring), value: {head: .headRefOid}}) | from_entries)
+    | .main = $main | .last_check = $now' "$state" >"$tmp"
+  mv "$tmp" "$state"
+  echo "initialized $state at $now" >&2
+  exit 0
+fi
+
+since=$(jq -r .last_check "$state")
+known=$(jq -c '.prs // {}' "$state")
+smain=$(jq -r '.main // ""' "$state")
+
+jq -r --argjson known "$known" '
+  .[] | (.number | tostring) as $n
+  | if $known[$n] == null then "new PR #\($n) \(.headRefOid[0:7]): \(.title)"
+    elif $known[$n].head != .headRefOid then "PR #\($n) new head \(.headRefOid[0:7])"
+    else empty end' <<<"$prs"
+jq -r --argjson known "$known" '
+  ($known | keys) - map(.number | tostring) | .[] | "PR #\(.) closed or merged"' <<<"$prs"
+[ "$main" = "$smain" ] || echo "main moved to ${main:0:7}"
+
+gh api "repos/$repo/issues?state=all&since=$since&per_page=100" --jq \
+  "$def_keep .[] | select(.pull_request == null and .created_at > \"$since\" and (.user.login | $keep))
+   | \"new issue #\(.number) by \(.user.login): \(.title)\""
+gh api "repos/$repo/issues/comments?since=$since&per_page=100" --jq \
+  "$def_keep .[] | select(.user.login | $keep)
+   | \"comment on #\(.issue_url | split(\"/\") | last) by \(.user.login) at \(.updated_at)\""
+gh api "repos/$repo/pulls/comments?since=$since&per_page=100" --jq \
+  "$def_keep .[] | select(.user.login | $keep)
+   | \"review comment on PR #\(.pull_request_url | split(\"/\") | last) by \(.user.login)\""
+for n in $(jq -r '.[].number' <<<"$prs"); do
+  gh api "repos/$repo/pulls/$n/reviews?per_page=100" --jq \
+    "$def_keep .[] | select(.submitted_at > \"$since\" and (.user.login | $keep))
+     | \"review on PR #$n by \(.user.login): \(.state)\""
+done
