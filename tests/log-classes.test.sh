@@ -110,11 +110,23 @@ poll
 [ "$rc" -ne 0 ] && ok || bad "exit 0"; eq "$out" ""; has "$err" "No such container"
 rm -f "$T/log.rc"
 
+CASE="one class is \"1 class\""
+rm -f "$ST" "$ST.pending"; echo 'ERROR once' | logs
+poll
+has "$err" "with 1 class"; lacks "$err" "1 classes"
+
+CASE="a state file jq cannot read is left as it was"
+printf 'garbage{' >"$ST"
+poll
+[ "$rc" -ne 0 ] && ok || bad "exit 0"; eq "$(cat "$ST")" "garbage{"
+rm -f "$ST"
+
 CASE="usage errors exit 64"
 run "$L" -- applog; eq "$rc" 64
 run "$L" --state "$ST"; eq "$rc" 64
 run "$L" --state "$ST" --ack -- applog; eq "$rc" 64
 run "$L" --state "$ST" --match '(' -- applog; eq "$rc" 64
+run "$L" --state "$ST" --timeout 0 -- applog; eq "$rc" 64
 
 finish
 run "$L" --state "$ST" --timeout 0 -- applog; eq "$rc" 64

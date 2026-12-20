@@ -117,7 +117,7 @@ jq -n --arg label "$label" --arg now "$(qw_now)" --slurpfile old "$old" --slurpf
                   else $p + {last: $v,
                     min: ([$p.min, $v] | map(select(. != null)) | min),
                     max: ([$p.max, $v] | map(select(. != null)) | max)} end))))' |
-  qw_write "$snap"
+  qw_json_write "$snap" || qw_die "cannot write the snapshot $snap"
 
 i=1 failed=0
 while [ "$i" -le "$n" ]; do

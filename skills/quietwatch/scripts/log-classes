@@ -110,13 +110,13 @@ qw_metric error_classes "$classes"
 qw_metric new_classes "$fresh"
 
 if [ "$init" = true ]; then
-  jq .state "$tmp/res" | qw_write "$state"
-  rm -f "$state.pending"
-  printf 'log-classes: initialized %s with %s classes\n' "$state" "$classes" >&2
+  jq .state "$tmp/res" | qw_save_state "$state" 0 || qw_die "cannot write $state"
+  word=classes
+  [ "$classes" != 1 ] || word=class
+  printf 'log-classes: initialized %s with %s %s\n' "$state" "$classes" "$word" >&2
 elif [ "$fresh" -gt 0 ]; then
-  jq .state "$tmp/res" | qw_pending_write "$state"
+  jq .state "$tmp/res" | qw_save_state "$state" 1 || qw_die "cannot write $state.pending"
   jq -r '.new[] | "new error class (\(.n) line\(if .n == 1 then "" else "s" end)): \(.sample)"' "$tmp/res"
 else
-  jq .state "$tmp/res" | qw_write "$state"
-  rm -f "$state.pending"
+  jq .state "$tmp/res" | qw_save_state "$state" 0 || qw_die "cannot write $state"
 fi

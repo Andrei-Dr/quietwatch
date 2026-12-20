@@ -94,6 +94,12 @@ has "$out" "chk-a: 1 failed poll, http_status 200"
 run "$W" --summary "$T/missing.json"
 [ "$rc" -ne 0 ] && ok || bad "exit 0"
 
+CASE="a snapshot jq cannot read is left as it was"
+printf 'garbage{' >"$SN"
+win
+[ "$rc" -ne 0 ] && ok || bad "exit 0"; eq "$(cat "$SN")" "garbage{"
+rm -f "$SN"
+
 CASE="usage errors exit 64 and run nothing"
 reset
 run "$W" --snapshot "$SN" -- chk-a a1; eq "$rc" 64
