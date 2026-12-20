@@ -49,6 +49,10 @@ if [ -n "$pr" ]; then
     exit "$rc"
   fi
   rm -f "$e"
+  # A push between the two calls would pin the new head's checks to the old sha: stay quiet,
+  # and the next poll reads the new head.
+  now=$(gh pr view "$pr" -R "$repo" --json headRefOid --jq .headRefOid) # a failure fails the poll
+  [ "$now" = "$sha" ] || exit 0
   list=$(jq -c 'map({name, s: (if .bucket == "pending" then "pending"
     elif .bucket == "pass" or .bucket == "skipping" then "pass" else "fail" end)})' <<<"$raw")
 else

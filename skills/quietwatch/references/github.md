@@ -82,7 +82,7 @@ $Q/gh-pr-checks --repo OWNER/REPO (--pr N | --ref SHA) [--required]
 | `<sha7> checks passed (k)` / `<sha7> checks failed: …` | the same, for `--ref` |
 
 - **Quiet** while any check is pending, and while none has been reported yet. A repo without CI never reports, so always bound the watch with `--for`. Exit 3 then means no CI finished in time.
-- **`--pr` vs `--ref`:** `--pr` reads `gh pr checks`, and `--required` narrows it to the checks branch protection requires. `--ref` reads the commit's check runs (the newest run per name) and its commit statuses. `--required` doesn't work with `--ref`.
+- **`--pr` vs `--ref`:** `--pr` reads `gh pr checks`, and `--required` narrows it to the checks branch protection requires. `--ref` reads the commit's check runs (the newest run per name) and its commit statuses. `--required` doesn't work with `--ref`. With `--pr`, a push during the poll (the head read again after the checks differs) keeps that poll quiet.
 - **No state, so no ack:** re-arm only after a new push. On the same head it fires again on the first poll.
 - **`--confirm 2`:** a fast workflow can finish before a slower one has registered its checks, which would report `checks passed (1)` too early. Requiring a report on two polls in a row rules that out: a workflow that registers in between makes the second poll quiet, which resets the count.
 

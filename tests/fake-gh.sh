@@ -3,6 +3,7 @@
 #   ghfix 'api user' '{"login":"me"}'                    # the response to a request
 #   ghfix 'pr checks 7 o/r' '' 1 "no checks reported"    # ... with an exit status and stderr
 #   gh404 'api repos/o/r/releases/latest'                # fail the way gh does on HTTP 404
+#   ghnext 'pr view 7 o/r' '{...}'                      # served once, then the ghfix response
 #
 # A request is "api ENDPOINT" (tried with its query string, then without it), or
 # "pr SUBCOMMAND [N] REPO" for gh pr calls. --jq is applied with jq -r. ghcalls lists requests.
@@ -19,6 +20,8 @@ ghfix() {
 }
 gh404() { ghfix "$1" '{"message":"Not Found","status":"404"}' 1 "gh: Not Found (HTTP 404)"; }
 gh403() { ghfix "$1" '{"message":"Forbidden","status":"403"}' 1 "gh: Forbidden (HTTP 403)"; }
+# ghnext REQUEST STDOUT: a one-shot response, served once before the ghfix one (which must exist).
+ghnext() { printf "%s\n" "$2" >"$GHFIX/$(ghkey "$1").next"; }
 ghreset() { rm -rf "$GHFIX" && mkdir -p "$GHFIX"; }
 ghcalls() { cat "$GHFIX/calls" 2>/dev/null; }
 
@@ -43,7 +46,9 @@ for k in "$@"; do
   [ -f "$f" ] || continue
   rc=$(cat "$f.rc")
   [ ! -s "$f.err" ] || { cat "$f.err"; echo; } >&2
-  if [ "$rc" = 0 ] && [ -n "$jqx" ]; then jq -r "$jqx" "$f" || exit 1; else cat "$f"; fi
+  out=$f
+  if [ -f "$f.next" ]; then out=$f.used; mv "$f.next" "$out"; fi
+  if [ "$rc" = 0 ] && [ -n "$jqx" ]; then jq -r "$jqx" "$out" || exit 1; else cat "$out"; fi
   exit "$rc"
 done
 echo "fake gh: no fixture for: $1" >&2

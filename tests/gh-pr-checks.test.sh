@@ -42,6 +42,15 @@ checks "[$(c lint fail),$(c build cancel),$(c lint fail),$(c test pass)]"
 run "$P" --repo o/r --pr 7
 eq "$out" "PR #7 1a00001 checks failed: build, lint (4)"
 
+CASE="a push during the poll keeps it quiet: the head is read again after the checks"
+ghnext "pr view 7 o/r" '{"headRefOid":"2b00002000000000000000000000000000000000"}'
+checks "[$(c build pass)]"
+run "$P" --repo o/r --pr 7
+eq "$rc" 0
+eq "$out" ""
+run "$P" --repo o/r --pr 7
+eq "$out" "PR #7 1a00001 checks passed (1)"
+
 CASE="no checks reported yet is quiet, not a failure"
 checks '' 1 "no checks reported on the 'feat-x' branch"
 run "$P" --repo o/r --pr 7
