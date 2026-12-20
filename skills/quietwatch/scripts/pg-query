@@ -8,7 +8,9 @@ here=$(cd "$(dirname "$src")" && pwd)
 
 usage='usage: pg-query --url-env NAME (--sql SQL | --file FILE) [--label TEXT] [--timeout SECS]
 Runs one SQL statement in a READ ONLY transaction (rolled back) with a statement timeout
-(--timeout, default 15 s). Each row is one event line, "label: col | col"; zero rows is quiet.
+(--timeout, default 15 s). One trailing ; is stripped; any other ; or a leading backslash
+exits 64 (write a literal semicolon as chr(59)).
+Each row is one event line, "label: col | col"; zero rows is quiet.
 Write the query to return rows only when something is wrong. A failed query fails the poll.
 NAME holds a postgres:// or postgresql:// URL. It never reaches argv: it is parsed into
 PGHOST/PGPORT/PGUSER/PGPASSWORD/PGDATABASE; URL parameters allowed: sslmode, sslrootcert,
@@ -32,10 +34,16 @@ if [ -n "$file" ]; then
   [ -r "$file" ] || qw_die "cannot read $file" 64
   sql=$(cat "$file")
 fi
+sql="${sql#"${sql%%[![:space:]]*}"}"
 sql="${sql%"${sql##*[![:space:]]}"}"
 sql=${sql%;}
 sql="${sql%"${sql##*[![:space:]]}"}"
 [ -n "$sql" ] || qw_usage "$usage"
+# One statement only: "COMMIT; INSERT ..." would leave the read-only transaction and write.
+case $sql in
+  *\;*) qw_die "the SQL must be one statement with no ; inside (for a literal semicolon use chr(59))" 64 ;;
+  \\*) qw_die "the SQL must not be a psql meta-command" 64 ;;
+esac
 
 url=$(qw_secret "$urlenv")
 bad_url() { qw_die "the URL in $urlenv $1" 64; }
@@ -119,7 +127,6 @@ ops_need psql
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/pg-query.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-printf "BEGIN TRANSACTION READ ONLY;\nSET LOCAL statement_timeout = '%ss';\n%s\n;\nROLLBACK;\n" "$timeout" "$sql" >"$tmp/in"
 
 # scrubbed FILE: the first lines of FILE with the password masked.
 scrubbed() {
@@ -129,9 +136,13 @@ scrubbed() {
   printf '%s\n' "$e"
 }
 
+# One psql session, one -c per statement. psql runs a -c string as a meta-command only when it
+# starts with a backslash, which is refused above.
 rc=0
 ops_bounded $((timeout + PGCONNECT_TIMEOUT + 10)) \
-  psql -X -q -A -t -v ON_ERROR_STOP=1 -F ' | ' -f - <"$tmp/in" >"$tmp/out" 2>"$tmp/err" || rc=$?
+  psql -X -q -A -t -v ON_ERROR_STOP=1 -F ' | ' -c 'BEGIN TRANSACTION READ ONLY' \
+  -c "SET LOCAL statement_timeout = '${timeout}s'" -c "$sql" -c ROLLBACK \
+  </dev/null >"$tmp/out" 2>"$tmp/err" || rc=$?
 [ "$rc" -ne 143 ] || qw_die "psql gave no answer within $((timeout + PGCONNECT_TIMEOUT + 10))s"
 if [ "$rc" -ne 0 ]; then
   scrubbed "$tmp/err" >&2
