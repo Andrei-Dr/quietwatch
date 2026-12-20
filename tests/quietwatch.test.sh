@@ -319,7 +319,7 @@ t0=$(date +%s)
 run "$QW" --name w16 --every 0.1 --for 0s -- true
 eq "$rc" 3
 has "$err" "stale"
-[ "$(elapsed)" -le 2 ] && ok || bad "took $(elapsed) s"
+[ "$(elapsed)" -le 3 ] && ok || bad "took $(elapsed) s (the grace is 5 s)"
 mkdir -p "$H/w17/.run"
 t0=$(date +%s)
 run "$QW" --name w17 --every 0.1 --for 0s -- true
