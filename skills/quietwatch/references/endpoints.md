@@ -20,6 +20,7 @@ One request, one line per problem:
 
 - **Unreachable is the news.** It is an event (exit 0), not a failed poll, so a dead endpoint wakes you on the first poll instead of after `--fails` polls. The check exits non-zero only for bad arguments, a URL curl cannot use, or a missing curl.
 - `--timeout` (default 10 s) caps the whole request.
+- Redirects are not followed: point at the final URL, or `--expect 301`.
 - **Secrets.** `--url-env NAME` reads the URL from an environment variable: use it when the path or query carries a token. Lines then show only the scheme and host (`https://example.com:8443`). `--header Authorization --value-env API_TOKEN` sends a header whose value comes from `API_TOKEN`. Neither the URL nor a header value ever reaches argv: curl reads them as a config on stdin.
 - **Metrics** for `deploy-window`: `http_status` (0 when unreachable) and `http_ms`.
 
