@@ -115,7 +115,8 @@ poll_repo() {
     [ -n "$hr" ] && mine "$hr" "$was" "$sha" || add "PR #$n new head ${sha:0:7}"
   done <<<"$rows"
   for n in $(jq -r --argjson k "$known" '($k | keys) - map(.number | tostring) | .[]' <<<"$prs"); do
-    by=$(gh api "repos/$repo/issues/$n" --jq '.closed_by.login // ""')
+    # A PR GitHub deleted (spam) answers 404 or 410: it is gone, and not by you.
+    by=$(gh_get "repos/$repo/issues/$n" --jq '.closed_by.login // ""') || { x=$?; [ $x -eq 44 ] || exit "$x"; by=""; }
     [ "$by" = "$me" ] || add "PR #$n closed or merged"
   done
   x=$(jq -r '.main // ""' <<<"$old")

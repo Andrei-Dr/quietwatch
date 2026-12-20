@@ -2,15 +2,16 @@
 # github.sh: helpers shared by the gh-* checks. Source it after lib/qw.sh; don't run it.
 # Portable to bash 3.2 and to both BSD and GNU tools.
 
-# gh_get ARGS...: run `gh api ARGS` and print the response. Returns 44 on HTTP 404 and 43 on
-# HTTP 403 (gh's message is dropped, so the caller decides), else gh's own exit status
-# (with gh's message on stderr). gh prints an error body on stdout; that is never printed.
+# gh_get ARGS...: run `gh api ARGS` and print the response. Returns 44 on HTTP 404 or 410
+# (not found, or deleted) and 43 on HTTP 403 (gh's message is dropped, so the caller decides),
+# else gh's own exit status (with gh's message on stderr). gh prints an error body on stdout;
+# that is never printed.
 gh_get() {
   local e out rc=0
   e=$(mktemp "${TMPDIR:-/tmp}/qwgh.XXXXXX") || return 1
   out=$(gh api "$@" 2>"$e") || rc=$?
   if [ $rc -ne 0 ]; then
-    if grep -q '(HTTP 404)' "$e"; then
+    if grep -Eq '\(HTTP (404|410)\)' "$e"; then
       rc=44
     elif grep -q '(HTTP 403)' "$e"; then
       rc=43

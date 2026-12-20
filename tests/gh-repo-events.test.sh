@@ -147,6 +147,13 @@ eq "$out" "PR #1 closed or merged"
 eq "$(ghcalls | grep -c "repos/$R/issues/1 ")" 1
 rm -f "$ST.pending"
 
+CASE="a PR GitHub deleted (410) reports as closed instead of failing the poll"
+ghfix "api repos/$R/issues/1" '{"message":"This issue was deleted"}' 1 "gh: This issue was deleted (HTTP 410)"
+run "$G" --repo $R --state "$ST"
+eq "$rc" 0
+eq "$out" "PR #1 closed or merged"
+rm -f "$ST.pending"
+
 CASE="the default branch is read from the repo"
 base
 ghfix "api repos/$R" '{"default_branch":"trunk"}'
