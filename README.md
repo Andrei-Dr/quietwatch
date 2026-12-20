@@ -33,7 +33,7 @@ It runs as a background job (in Claude Code: Bash with `run_in_background`). The
 
 | exit | meaning |
 |---|---|
-| 0 | the check reported something (or, with `--diff`, its output changed) |
+| 0 | the check reported something (or, with `--diff`, its output changed); with `--confirm`, also a report still unconfirmed at the deadline, marked so |
 | 2 | `--fails` polls in a row failed or timed out (default 6), or the deadline came while polls were failing or before any finished |
 | 3 | the `--for` deadline passed with no change and the last poll that finished succeeded (default 7d) |
 | 75 | a watch with that `--name` is already running |

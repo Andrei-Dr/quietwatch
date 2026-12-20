@@ -16,7 +16,7 @@ $Q/quietwatch stop NAME                # stop a live watch
 
 | exit | meaning | next step |
 |---|---|---|
-| 0 | the check reported something (with `--diff`: its output changed) | handle it, `--ack` the check if it has one, re-arm |
+| 0 | the check reported something (with `--diff`: its output changed), or the deadline came while a `--confirm` report was still unconfirmed (first line says so) | handle it, `--ack` the check if it has one, re-arm |
 | 2 | `--fails` polls in a row failed or outlived `--timeout` (default 6), or the deadline came while polls were failing or before any finished | fix the check (auth, network), re-arm |
 | 3 | the `--for` deadline passed (default 7d) and the last poll that finished succeeded quietly | re-arm if still wanted; for a deploy window this means "clean" |
 | 75 | a watch with this `--name` is already running | leave it; don't start a second one |
