@@ -92,7 +92,7 @@ poll_repo() {
     bjson=$(jq -c --arg b "$b" --arg s "$sha" '.[$b] = $s' <<<"$bjson")
   done
   if [ $mode = init ] || [ ! -s "$file" ]; then
-    jq --argjson prs "$prs" --arg main "$cur" --argjson br "$bjson" --arg now "$start" "$merge" <<<"$old" | qw_write "$file"
+    jq --argjson prs "$prs" --arg main "$cur" --argjson br "$bjson" --arg now "$start" "$merge" <<<"$old" | qw_json_write "$file"
     rm -f "$file.pending"
     echo "initialized $file at $start" >&2
     return 0
@@ -153,7 +153,7 @@ poll_repo() {
   new=$(jq --argjson prs "$prs" --arg main "$cur" --argjson br "$bjson" --arg now "$start" "$merge" <<<"$old")
   ev=0
   [ -z "$out" ] || ev=1
-  printf '%s\n' "$new" | gh_save "$file" "$ev"
+  printf '%s\n' "$new" | qw_save_state "$file" "$ev"
   [ -z "$out" ] || printf '%s' "$out" | awk -v p="$pre" '{ print p $0 }'
 }
 

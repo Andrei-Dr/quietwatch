@@ -61,5 +61,5 @@ done
 
 ev=0
 [ -z "$out" ] || ev=1
-jq --argjson t "$tags" '.tags = $t' <<<"$old" | gh_save "$state" "$ev"
+jq --argjson t "$tags" '.tags = $t' <<<"$old" | qw_save_state "$state" "$ev"
 [ -z "$out" ] || printf '%s' "$out"

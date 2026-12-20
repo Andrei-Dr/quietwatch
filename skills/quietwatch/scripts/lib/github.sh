@@ -39,13 +39,3 @@ gh_moved_by_me() {
       elif $a.before == $from then {ok: true, done: true}
       else . end) | .ok and .done)' <<<"$feed" >/dev/null || return 1
 }
-
-# gh_save FILE EVENTS: write a poll's new state (stdin) by the --ack protocol: to FILE.pending
-# when the poll reported events (EVENTS=1), else straight to FILE, dropping a stale FILE.pending.
-gh_save() {
-  if [ "$2" = 1 ]; then
-    qw_pending_write "$1"
-  else
-    qw_write "$1" && rm -f "$1.pending"
-  fi
-}

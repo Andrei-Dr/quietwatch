@@ -49,7 +49,7 @@ case $rc in
   *) exit "$rc" ;;
 esac
 if [ ! -s "$state" ]; then # the first run: the call above only proves the token can read
-  jq -n --arg now "$start" '{last_check: $now}' | qw_write "$state"
+  jq -n --arg now "$start" '{last_check: $now}' | qw_json_write "$state"
   echo "initialized $state at $start" >&2
   exit 0
 fi
@@ -66,5 +66,5 @@ lines=$(jq -rs --argjson rs "$rs" --argjson rp "$rp" '
 
 ev=0
 [ -z "$lines" ] || ev=1
-jq --arg now "$start" '.last_check = $now' "$state" | gh_save "$state" "$ev"
+jq --arg now "$start" '.last_check = $now' "$state" | qw_save_state "$state" "$ev"
 [ -z "$lines" ] || printf '%s\n' "$lines"
