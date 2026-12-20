@@ -24,7 +24,7 @@ Requires bash (3.2 or later) and `jq`. The `gh-*` checks need an authenticated [
 Ask Claude to watch something ("watch this repo and tell me when a PR comes in", "tell me when CI finishes", "watch the deploy for 30 minutes"). The skill tells it how. Under the hood:
 
 ```bash
-quietwatch --name NAME [--every SECS] [--for DUR] [--confirm N] [--fails N] [--diff] [--once] -- CHECK [ARG...]
+quietwatch --name NAME [--every SECS] [--for DUR] [--timeout SECS] [--confirm N] [--fails N] [--diff] [--once] -- CHECK [ARG...]
 quietwatch ls            # every watch: live, orphaned, or how it last exited
 quietwatch stop NAME
 ```
@@ -34,8 +34,8 @@ It runs as a background job (in Claude Code: Bash with `run_in_background`). The
 | exit | meaning |
 |---|---|
 | 0 | the check reported something (or, with `--diff`, its output changed) |
-| 2 | `--fails` polls in a row failed (default 6) |
-| 3 | the `--for` deadline passed with no change (default 7d) |
+| 2 | `--fails` polls in a row failed or timed out (default 6), or the deadline came while polls were failing |
+| 3 | the `--for` deadline passed with no change and the last poll succeeded (default 7d) |
 | 75 | a watch with that `--name` is already running |
 
 ## Checks
