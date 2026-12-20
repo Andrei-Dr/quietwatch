@@ -14,6 +14,7 @@
 #   --confirm N: the report (with --diff: the same changed output) must hold for
 #     N successful polls in a row (default 1). A quiet poll, or with --diff the
 #     baseline again, resets the count; a failed poll neither counts nor resets.
+#     The exit-0 first line then names the first poll of the confirming run.
 #   A poll where CMD exits non-zero is a failure and its output is ignored;
 #     --fails failures in a row (default 6) end the watch: exit 2, stderr tail printed.
 #   --for: deadline, default 7d (units s m h d). Reached quietly: exit 3.
