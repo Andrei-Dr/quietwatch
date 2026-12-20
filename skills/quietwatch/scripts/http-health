@@ -1,5 +1,99 @@
 #!/usr/bin/env bash
-# http-health: a quietwatch check. Not built yet.
-case ${1-} in -h | --help) echo "usage: http-health (not built yet)"; exit 0 ;; esac
-echo "http-health: not built yet" >&2
-exit 70
+# http-health: a quietwatch check. One HTTP request; a line per problem, nothing when healthy.
+set -euo pipefail
+src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
+here=$(cd "$(dirname "$src")" && pwd)
+. "$here/lib/qw.sh"
+. "$here/lib/ops.sh"
+
+usage='usage: http-health (--url URL | --url-env NAME) [--expect CODE]... [--contains TEXT]
+                   [--max-ms N] [--timeout SECS] [--header NAME --value-env VAR]...
+Prints one line per problem and nothing when healthy:
+  URL unreachable: <curl error>      URL answered 502 (expected 200)
+  URL body lacks "TEXT"              URL took N ms (max M)
+Unreachable is the news: it is an event (exit 0), not a failed poll. Exits non-zero only on
+bad arguments, a URL curl cannot use, or a missing curl.
+--url-env NAME: the URL is a secret; lines show only its scheme and host. Header values come
+from environment variables. Neither reaches argv (curl reads them as a config on stdin).
+--expect defaults to 200 and repeats; --timeout defaults to 10 s. Metrics: http_status, http_ms.'
+
+url='' label='' contains='' max_ms='' timeout=10
+expect=() hdr=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    -h | --help) printf '%s\n' "$usage"; exit 0 ;;
+    --url) ops_val $#; url=$2; label=$2; shift 2 ;;
+    --url-env)
+      ops_val $#
+      url=$(qw_secret "$2")
+      label=$(ops_url_label "$url")
+      shift 2 ;;
+    --expect)
+      ops_val $#
+      case $2 in [1-5][0-9][0-9]) expect+=("$2") ;; *) qw_usage "$usage" ;; esac
+      shift 2 ;;
+    --contains) ops_val $#; [ -n "$2" ] || qw_usage "$usage"; contains=$2; shift 2 ;;
+    --max-ms) ops_val $#; ops_uint "$2" || qw_usage "$usage"; max_ms=$2; shift 2 ;;
+    --timeout) ops_val $#; ops_uint "$2" || qw_usage "$usage"; timeout=$2; shift 2 ;;
+    --header)
+      ops_val $#
+      case $2 in '' | *[!A-Za-z0-9_-]*) qw_usage "$usage" ;; esac
+      [ $# -ge 4 ] && [ "$3" = --value-env ] || qw_usage "$usage"
+      v=$(qw_secret "$4")
+      ops_oneline "$v" || qw_die "the value of $4 contains a line break" 64
+      hdr+=("$2: $v")
+      shift 4 ;;
+    *) qw_usage "$usage" ;;
+  esac
+done
+[ -n "$url" ] || qw_usage "$usage"
+ops_oneline "$url" || qw_die "the URL contains a line break" 64
+[ ${#expect[@]} -gt 0 ] || expect=(200)
+ops_need curl
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/http-health.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+conf=(url "$url")
+for h in ${hdr[@]+"${hdr[@]}"}; do conf+=(header "$h"); done
+
+rc=0
+w=$(ops_curl_conf "${conf[@]}" |
+  curl -sS --max-time "$timeout" -o "$tmp/body" -w '%{http_code} %{time_total}' -K - 2>"$tmp/err") || rc=$?
+
+if [ "$rc" -ne 0 ]; then
+  case $rc in
+    1 | 3) qw_die "curl cannot use this URL (curl exit $rc)" 64 ;;
+    2 | 23 | 26 | 27 | 43) qw_die "curl failed to run (curl exit $rc)" ;;
+  esac
+  e=$(sed -n '/./{p;q;}' "$tmp/err")
+  e=${e#curl: }
+  e=${e//"$url"/$label}
+  printf '%s unreachable: %s\n' "$label" "${e:-curl exit $rc}"
+  qw_metric http_status 0
+  exit 0
+fi
+
+code=${w%% *}
+t=${w#* }
+case $code in [0-9][0-9][0-9]) ;; *) qw_die "curl reported no status code" ;; esac
+case $t in '' | *[!0-9.]*) t=0 ;; esac
+s=${t%%.*}
+f=${t#"$s"}
+f=${f#.}000
+ms=$((10#${s:-0} * 1000 + 10#${f:0:3}))
+qw_metric http_status "$((10#$code))"
+qw_metric http_ms "$ms"
+
+ok=0
+for c in "${expect[@]}"; do [ "$code" != "$c" ] || ok=1; done
+if [ $ok -eq 0 ]; then
+  ex=$(printf '%s or ' "${expect[@]}")
+  printf '%s answered %s (expected %s)\n' "$label" "$code" "${ex% or }"
+fi
+if [ -n "$contains" ] && ! { [ -f "$tmp/body" ] && grep -qF -- "$contains" "$tmp/body"; }; then
+  printf '%s body lacks "%s"\n' "$label" "$contains"
+fi
+if [ -n "$max_ms" ] && [ "$ms" -gt "$max_ms" ]; then
+  printf '%s took %s ms (max %s)\n' "$label" "$ms" "$max_ms"
+fi
+exit 0

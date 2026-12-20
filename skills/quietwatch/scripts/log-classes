@@ -1,5 +1,122 @@
 #!/usr/bin/env bash
-# log-classes: a quietwatch check. Not built yet.
-case ${1-} in -h | --help) echo "usage: log-classes (not built yet)"; exit 0 ;; esac
-echo "log-classes: not built yet" >&2
-exit 70
+# log-classes: a quietwatch check. Folds error lines into classes; a class not seen before is news.
+set -euo pipefail
+src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
+here=$(cd "$(dirname "$src")" && pwd)
+. "$here/lib/qw.sh"
+. "$here/lib/ops.sh"
+
+usage='usage: log-classes --state FILE [--match ERE] [--ignore ERE]... [--timeout SECS] -- CMD [ARG...]
+       log-classes --state FILE --ack
+CMD prints recent log lines and exits (docker logs --since 10m app, journalctl -u app --since
+-10min); its stdout and stderr are both read. Lines matching --match (default, any case:
+error|fatal|panic|exception|traceback; a custom ERE is case-sensitive) and no --ignore are
+folded into classes: timestamps, UUIDs, IPs, hex runs, numbers and quoted strings become
+placeholders. The first poll is a silent baseline. Then each class not seen before prints
+  new error class (N lines): <first such line>
+and the new state waits in FILE.pending until --ack. A failing CMD fails the poll; --timeout
+(default 120 s) kills a CMD that never ends. Metrics: error_lines, error_classes, new_classes.'
+
+state='' match='' timeout=120 ack=0
+ignores=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    -h | --help) printf '%s\n' "$usage"; exit 0 ;;
+    --state) ops_val $#; state=$2; shift 2 ;;
+    --match) ops_val $#; match=$2; shift 2 ;;
+    --ignore) ops_val $#; ignores+=("$2"); shift 2 ;;
+    --timeout) ops_val $#; ops_uint "$2" || qw_usage "$usage"; timeout=$2; shift 2 ;;
+    --ack) ack=1; shift ;;
+    --) shift; break ;;
+    *) qw_usage "$usage" ;;
+  esac
+done
+[ -n "$state" ] || qw_usage "$usage"
+ops_need jq
+if [ "$ack" -eq 1 ]; then
+  [ $# -eq 0 ] || qw_usage "$usage"
+  qw_ack "$state"
+  exit 0
+fi
+[ $# -gt 0 ] || qw_usage "$usage"
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/log-classes.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+
+rc=0
+ops_bounded "$timeout" "$@" </dev/null >"$tmp/log" 2>&1 || rc=$?
+if [ "$rc" -ne 0 ]; then
+  tail -n 3 "$tmp/log" >&2
+  [ "$rc" -ne 143 ] || qw_die "$1 did not finish within ${timeout}s"
+  qw_die "$1 failed (exit $rc)"
+fi
+
+# Bytes, not characters: logs are not always valid UTF-8, and BSD sed refuses bad sequences.
+export LC_ALL=C
+# filt GREP_ARGS...: grep, where no match is fine and a bad expression is a usage error.
+filt() {
+  local r=0
+  grep -a "$@" || r=$?
+  [ "$r" -le 1 ] || qw_die "bad regular expression" 64
+}
+esc=$(printf '\033')
+tr -d '\r\000' <"$tmp/log" | sed "s/$esc\[[0-9;?]*[A-Za-z]//g" >"$tmp/clean"
+if [ -n "$match" ]; then
+  filt -E -- "$match" "$tmp/clean" >"$tmp/hits"
+else
+  filt -iE 'error|fatal|panic|exception|traceback' "$tmp/clean" >"$tmp/hits"
+fi
+for ig in ${ignores[@]+"${ignores[@]}"}; do
+  filt -vE -- "$ig" "$tmp/hits" >"$tmp/kept"
+  mv "$tmp/kept" "$tmp/hits"
+done
+
+# A class is the line with its variable parts replaced, specific patterns before generic ones.
+sed -E \
+  -e 's/[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}([.,][0-9]+)?(Z|[+-][0-9]{2}:?[0-9]{2})?/<ts>/g' \
+  -e 's/[A-Z][a-z]{2} +[0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2}/<ts>/g' \
+  -e 's/[0-9]{2}:[0-9]{2}:[0-9]{2}([.,][0-9]+)?/<ts>/g' \
+  -e 's/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/<uuid>/g' \
+  -e 's/"[^"]*"/<str>/g' \
+  -e "s/'[^']*'/<str>/g" \
+  -e 's/[0-9]{1,3}(\.[0-9]{1,3}){3}(:[0-9]+)?/<ip>/g' \
+  -e 's/[0-9a-fA-F]{8,}/<hex>/g' \
+  -e 's/[0-9]+/<n>/g' \
+  -e 's/[[:space:]]+/ /g' -e 's/^ //' -e 's/ $//' \
+  "$tmp/hits" | cut -c1-160 >"$tmp/classes"
+paste "$tmp/classes" "$tmp/hits" >"$tmp/pairs"
+
+old=$tmp/none
+echo null >"$old"
+[ ! -s "$state" ] || old=$state
+jq -Rn --arg now "$(qw_now)" --slurpfile old "$old" '
+  ($old[0].classes // null) as $known
+  | reduce (inputs | split("\t") | {c: .[0], raw: (.[1:] | join("\t"))}) as $h ({};
+      .[$h.c] |= (if . == null then {n: 1, sample: ($h.raw | .[0:300])} else .n += 1 end))
+  | . as $seen
+  | ($seen | with_entries(select(($known // {})[.key] == null))) as $fresh
+  | {
+      init: ($known == null),
+      lines: ([$seen[].n] | add // 0),
+      classes: ($seen | length),
+      new: (if $known == null then [] else [$fresh[]] end),
+      state: {classes: (($known // {}) + ($fresh | map_values({first: $now, sample: .sample})))}
+    }' <"$tmp/pairs" >"$tmp/res"
+
+jq -r '.lines, .classes, (.new | length), .init' "$tmp/res" >"$tmp/nums"
+{ read -r lines; read -r classes; read -r fresh; read -r init; } <"$tmp/nums"
+qw_metric error_lines "$lines"
+qw_metric error_classes "$classes"
+qw_metric new_classes "$fresh"
+
+if [ "$init" = true ]; then
+  jq .state "$tmp/res" | qw_write "$state"
+  rm -f "$state.pending"
+  printf 'log-classes: initialized %s with %s classes\n' "$state" "$classes" >&2
+elif [ "$fresh" -gt 0 ]; then
+  jq .state "$tmp/res" | qw_pending_write "$state"
+  jq -r '.new[] | "new error class (\(.n) line\(if .n == 1 then "" else "s" end)): \(.sample)"' "$tmp/res"
+else
+  jq .state "$tmp/res" | qw_write "$state"
+  rm -f "$state.pending"
+fi

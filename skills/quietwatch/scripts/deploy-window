@@ -1,5 +1,140 @@
 #!/usr/bin/env bash
-# deploy-window: a quietwatch check. Not built yet.
-case ${1-} in -h | --help) echo "usage: deploy-window (not built yet)"; exit 0 ;; esac
-echo "deploy-window: not built yet" >&2
-exit 70
+# deploy-window: a quietwatch check. Runs several checks per poll and keeps a snapshot for the report.
+set -euo pipefail
+src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
+here=$(cd "$(dirname "$src")" && pwd)
+. "$here/lib/qw.sh"
+. "$here/lib/ops.sh"
+
+usage='usage: deploy-window --snapshot FILE --label LABEL -- CHECK [ARGS] [::: CHECK [ARGS]]...
+       deploy-window --summary FILE
+Each poll runs every CHECK (a bare name is looked up next to this script first) and prints
+their event lines prefixed "[check] " ("[check#2] " for a repeat). Events exit 0 even if
+another check failed; otherwise a failed check fails the poll (exit 1). A failed check'"'"'s
+stdout is not an event, as in quietwatch itself.
+FILE is a JSON snapshot rewritten every poll: polls, events, failures, last exit and metrics
+(last, min, max) per check. The same --label continues the window; a new one starts afresh
+(use the commit SHA). --summary prints a one-line report of the window.'
+
+snap='' label='' summary=''
+while [ $# -gt 0 ]; do
+  case $1 in
+    -h | --help) printf '%s\n' "$usage"; exit 0 ;;
+    --snapshot) ops_val $#; snap=$2; shift 2 ;;
+    --label) ops_val $#; label=$2; shift 2 ;;
+    --summary) ops_val $#; summary=$2; shift 2 ;;
+    --) shift; break ;;
+    *) qw_usage "$usage" ;;
+  esac
+done
+
+if [ -n "$summary" ]; then
+  ops_need jq
+  [ -s "$summary" ] || qw_die "no snapshot at $summary"
+  exec jq -r '
+    def secs: try (sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) catch 0;
+    def dur: if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m"
+             else "\(. / 3600 | floor)h\(. % 3600 / 60 | floor)m" end;
+    def n(word): "\(.) \(word)\(if . == 1 then "" else "s" end)";
+    ((.last | secs) - (.started | secs) | floor) as $span
+    | "\(.label): \(.polls | n("poll")) over \($span | dur)"
+      + ([.checks | to_entries[] | .key as $name | .value as $c
+          | [ (if $c.events > 0 then ($c.events | n("event")) else empty end),
+              (if $c.failures > 0 then ($c.failures | n("failed poll")) else empty end) ]
+            + [$c.metrics | to_entries[] | .key as $k | .value as $m
+               | if $m.min != null and $m.min != $m.max then "\($k) max \($m.max)"
+                 else "\($k) \($m.last)" end]
+          | "; \($name): " + (if length == 0 then "no metrics" else join(", ") end)]
+         | join(""))' "$summary"
+fi
+
+[ -n "$snap" ] && [ -n "$label" ] && [ $# -gt 0 ] || qw_usage "$usage"
+prev=:::
+for a in "$@" :::; do
+  [ "$a" != ::: ] || [ "$prev" != ::: ] || qw_usage "$usage"
+  prev=$a
+done
+ops_need jq
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/deploy-window.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+n=0
+bases=() names=() rcs=()
+
+# run_check CHECK [ARGS]: run one check with its own QW_METRICS; record its name, exit and output.
+run_check() {
+  local c=$1 b=${1##*/} k dup=1 rc=0 ev
+  shift
+  case $c in */*) ;; *) if [ -f "$here/$c" ] && [ -x "$here/$c" ]; then c=$here/$c; fi ;; esac
+  for k in ${bases[@]+"${bases[@]}"}; do [ "$k" != "$b" ] || dup=$((dup + 1)); done
+  bases+=("$b")
+  n=$((n + 1))
+  names[n]=$b
+  [ "$dup" -eq 1 ] || names[n]="$b#$dup"
+  : >"$tmp/m.$n"
+  QW_METRICS=$tmp/m.$n "$c" "$@" </dev/null >"$tmp/o.$n" 2>"$tmp/e.$n" || rc=$?
+  rcs[n]=$rc
+  : >"$tmp/ev.$n"
+  if [ "$rc" -eq 0 ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      [ -z "$line" ] || printf '[%s] %s\n' "${names[n]}" "$line"
+    done <"$tmp/o.$n" >"$tmp/ev.$n"
+  fi
+  ev=$(wc -l <"$tmp/ev.$n" | tr -d ' ')
+  jq -Rs --arg name "${names[n]}" --argjson exit "$rc" --argjson events "$ev" '
+    {name: $name, exit: $exit, events: $events,
+     metrics: [split("\n")[] | select(length > 0) | capture("^(?<k>[^ ]+) (?<v>.*)$")]}' \
+    <"$tmp/m.$n" >>"$tmp/results"
+}
+
+cur=()
+for a in "$@" :::; do
+  if [ "$a" = ::: ]; then
+    run_check "${cur[@]}"
+    cur=()
+  else
+    cur+=("$a")
+  fi
+done
+
+old=$tmp/none
+echo null >"$old"
+[ ! -s "$snap" ] || old=$snap
+jq -n --arg label "$label" --arg now "$(qw_now)" --slurpfile old "$old" --slurpfile r "$tmp/results" '
+  def num: if test("^-?[0-9]+(\\.[0-9]+)?$") then tonumber else null end;
+  $old[0] as $o
+  | (if ($o | type) == "object" and $o.label == $label then $o
+     else {label: $label, started: $now, polls: 0, checks: {}} end)
+  | .polls += 1 | .last = $now
+  | reduce $r[] as $c (.;
+      .checks[$c.name] |= ((. // {polls: 0, events: 0, failures: 0, metrics: {}})
+        | .polls += 1 | .events += $c.events | .last_exit = $c.exit
+        | .failures += (if $c.exit == 0 then 0 else 1 end)
+        | reduce $c.metrics[] as $m (.;
+            ($m.v | num) as $v
+            | .metrics[$m.k] |= ((. // {}) as $p
+                | if $v == null then $p + {last: $m.v}
+                  else $p + {last: $v,
+                    min: ([$p.min, $v] | map(select(. != null)) | min),
+                    max: ([$p.max, $v] | map(select(. != null)) | max)} end))))' |
+  qw_write "$snap"
+
+i=1 failed=0
+while [ "$i" -le "$n" ]; do
+  cat "$tmp/ev.$i" >>"$tmp/events"
+  if [ "${rcs[i]}" -ne 0 ]; then
+    failed=$((failed + 1))
+    tail -n 2 "$tmp/e.$i" | sed "s/^/[${names[i]}] /" >&2 || true
+  fi
+  i=$((i + 1))
+done
+i=1
+while [ "$i" -le "$n" ]; do
+  [ "${rcs[i]}" -eq 0 ] || printf 'deploy-window: failed: %s (exit %s)\n' "${names[i]}" "${rcs[i]}" >&2
+  i=$((i + 1))
+done
+if [ -s "$tmp/events" ]; then
+  cat "$tmp/events"
+  exit 0
+fi
+[ "$failed" -eq 0 ] || exit 1
