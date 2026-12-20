@@ -236,4 +236,56 @@ has "$err" "HTTP 502"
 eq "$(js .last_check "$ST")" "$T0"
 [ -e "$ST.pending" ] && bad "pending after a failed poll" || ok
 
+CASE="mention: a deleted comment hides nothing; a deleted subject absorbs the thread"
+state0
+feedat "$D" "$(n mention o/r Issue issues/71 'Latest deleted, new body names me' '' issues/comments/7101)" \
+  "$(n mention o/r PullRequest pulls/72 'Comments gone, a review names me' '' issues/comments/7201)" \
+  "$(n mention o/r Issue issues/73 'Subject deleted' '' issues/comments/7301)"
+gh404 "api repos/o/r/issues/comments/7101"
+c issues/71 '{"body":"@me look","created_at":"2026-01-01T12:00:00Z"}'
+gh404 "api repos/o/r/issues/comments/7201"
+c pulls/72 '{"body":"","created_at":"2025-06-01T00:00:00Z"}'
+gh404 "api repos/o/r/issues/72/comments"
+c pulls/72/comments '[]'
+c pulls/72/reviews '[{"body":"@me ok?","user":{"login":"erin"},"submitted_at":"2026-01-01T13:00:00Z"}]'
+gh404 "api repos/o/r/issues/comments/7301"
+gh404 "api repos/o/r/issues/73"
+run "$M" --state "$ST"
+eq "$rc" 0
+eq "$out" "mention o/r #71: Latest deleted, new body names me
+mention o/r #72: Comments gone, a review names me"
+lacks "$(ghcalls)" "repos/o/r/issues/73/comments"
+eq "$(js '.seen | length' "$ST.pending")" 3
+rm -f "$ST.pending"
+
+CASE="mention on a commit: the latest comment decides; with none, it reports unconfirmed"
+state0
+feedat "$D" "$(n mention o/s Commit commits/c1 'Names me' '' comments/91)" \
+  "$(n mention o/s Commit commits/c2 'Chatter' '' comments/92)" \
+  "$(n mention o/s Commit commits/c3 'No comment')" \
+  "$(n mention o/s Commit commits/c4 'Comment deleted' '' comments/94)"
+ghfix "api repos/o/s/comments/91" '{"body":"@me why?","user":{"login":"erin"}}'
+ghfix "api repos/o/s/comments/92" '{"body":"lgtm","user":{"login":"erin"}}'
+gh404 "api repos/o/s/comments/94"
+run "$M" --state "$ST"
+eq "$rc" 0
+eq "$out" "mention o/s Commit: Names me
+mention o/s Commit: No comment
+mention o/s Commit: Comment deleted"
+lacks "$(ghcalls)" "repos/o/s/commits/c"
+rm -f "$ST.pending"
+
+CASE="an answer that isn't JSON fails the poll instead of absorbing the thread"
+for th in "$(n assign o/r Issue issues/81 'HTML subject')" "$(n mention o/r Issue issues/82 'HTML comment' '' issues/comments/8201)"; do
+  state0
+  feedat "$D" "$th"
+  c issues/81 '<html>busy</html>'
+  c issues/comments/8201 '<html>busy</html>'
+  run "$M" --state "$ST"
+  [ "$rc" -ne 0 ] && ok || bad "exit 0 on a non-JSON answer"
+  eq "$out" ""
+  eq "$(js .last_check "$ST")" "$T0"
+  [ -e "$ST.pending" ] && bad "pending after a failed poll" || ok
+done
+
 finish

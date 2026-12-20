@@ -7,7 +7,7 @@ A named watch is registered on disk. You can list it, stop it, and pick it up ag
 `$Q/quietwatch --name NAME … -- CHECK …` registers the watch under NAME.
 
 - **Format:** NAME matches `[a-z0-9][a-z0-9._-]*` (`repo-events`, `pr-123-ci`, `api.health`). Anything else exits 64.
-- **One per name:** only one watch per name runs at a time. Starting a second prints `quietwatch: NAME is already running (pid N since <UTC>)` and exits 75. Leave the running one alone; don't start another under a new name. A `.run` that has no pid yet counts as a watch starting up for its first 5 s, and a starter that finds another pid in its own lock right after taking it exits 75 too.
+- **One per name:** only one watch per name runs at a time. Starting a second prints `quietwatch: NAME is already running (pid N since <UTC>)` and exits 75. Leave the running one alone; don't start another under a new name. A `.run` that has no pid yet counts as a watch starting up for its first 5 s, and a starter that finds another pid in its own lock right after taking it (a starter that stalled past those 5 s and was taken over) exits 75 too: the pid is written only if none is there yet.
 - **`--once`** skips the registry, so you can test a watch's check while the watch runs. For a stateful check, it still writes the state like any poll.
 - **Always name a watch** that should outlive this conversation. Without `--name`, nothing records it.
 
@@ -48,8 +48,8 @@ It prints one row per watch, with these columns: NAME, STATUS, PID, SINCE/AT, EV
 | `orphaned` | running, but the Claude process that armed it is gone, so its exit would wake nobody | `$Q/quietwatch stop NAME`, then re-arm it from a live session |
 | `dead` | `.run` is there but its process is gone (kill -9, reboot) | re-arm (the new watch takes over the stale lock), or `stop NAME` to clear it |
 | `exited 0` | it fired | if `state*.json.pending` exists, the lines were never acked: handle them, ack, re-arm |
-| `exited 2` | its check kept failing, or the deadline came while polls were failing | run the check by hand (`--once`), fix auth or network, re-arm |
-| `exited 3` | its deadline passed, and its last poll succeeded quietly | re-arm if still wanted; for a deploy window, that means clean |
+| `exited 2` | its check kept failing, or the deadline came while polls were failing or before any poll finished | run the check by hand (`--once`), fix auth or network, re-arm |
+| `exited 3` | its deadline passed, and the last poll that finished succeeded quietly (a poll the deadline cuts off doesn't count) | re-arm if still wanted; for a deploy window, that means clean |
 | `exited 143` / `exited 130` | stopped by TERM or INT | re-arm only if it should still run |
 
 ## quietwatch stop

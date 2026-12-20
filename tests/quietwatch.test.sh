@@ -105,12 +105,33 @@ printf '#!/usr/bin/env bash\nsleep 30 &\necho $! >"$1/child"\nwait\n' >"$T/spawn
 chmod +x "$T/spawner"
 elapsed() { echo $(($(date +%s) - t0)); }
 
-CASE="the deadline caps a poll: --for 2 -- sleep 8 ends in about 2 s, and a cut-off poll is exit 2"
+CASE="the deadline caps a poll: --for 2 -- sleep 8 ends in about 2 s, exit 2 when no poll finished"
 t0=$(date +%s)
-run "$QW" --for 2 -- sleep 8
+run "$QW" --for 2 -- bash -c "echo stuck >&2; exec sleep 8"
 eq "$rc" 2
-has "$out" "quietwatch: deadline (2) reached while polls were failing: 1 failed poll(s) in a row, last one cut off at the deadline:"
+has "$out" "quietwatch: deadline (2) reached before any poll finished (the last one was cut off at the deadline):"
+has "$out" "stuck"
 [ "$(elapsed)" -le 4 ] && ok || bad "took $(elapsed) s"
+
+# $T/late DIR CODE: the first run exits CODE at once (with "boom" on stderr when non-zero),
+# later runs hang, so the deadline cuts them off.
+printf '#!/usr/bin/env bash\n[ -e "$1/late.mark" ] && exec sleep 10\n: >"$1/late.mark"\n[ "$2" = 0 ] || echo boom >&2\nexit "$2"\n' >"$T/late"
+chmod +x "$T/late"
+
+CASE="a poll cut off by the deadline is inconclusive: a quiet poll before it still ends in exit 3"
+rm -f "$T/late.mark"
+t0=$(date +%s)
+run "$QW" --for 3 --every 1 -- "$T/late" "$T" 0
+eq "$rc" 3
+eq "$out" "quietwatch: deadline (3) reached with no change"
+[ "$(elapsed)" -le 5 ] && ok || bad "took $(elapsed) s"
+
+CASE="a poll cut off by the deadline is inconclusive: a failed poll before it ends in exit 2, with its stderr"
+rm -f "$T/late.mark"
+run "$QW" --for 3 --every 1 -- "$T/late" "$T" 7
+eq "$rc" 2
+has "$out" "quietwatch: deadline (3) reached while polls were failing: 1 failed poll(s) in a row, last exit 7:
+boom"
 
 CASE="a failed last poll ends in exit 2 at the deadline; the interval stops at the deadline"
 t0=$(date +%s)
@@ -325,6 +346,23 @@ t0=$(date +%s)
 run "$QW" --name w17 --every 0.1 --for 0s -- true
 eq "$rc" 3
 [ "$(elapsed)" -ge 4 ] && ok || bad "took only $(elapsed) s"
+
+CASE="a starter that stalls past the grace never writes its pid over the new owner's"
+# A fake mkdir, on PATH for this run only: right after this starter makes .run, another starter
+# takes it over (as after a stall of over 5 s) and writes its pid first.
+mkdir -p "$T/mkbin"
+cat >"$T/mkbin/mkdir" <<EOF
+#!/usr/bin/env bash
+$(command -v mkdir) "\$@" || exit
+case "\$1" in */.run) echo 454545 >"\$1/pid" ;; esac
+EOF
+chmod +x "$T/mkbin/mkdir"
+PATH=$T/mkbin:$PATH run "$QW" --name w19 --every 0.1 --for 0s -- true
+eq "$rc" 75
+has "$out" "w19: another watch took the lock while this one started"
+eq "$(cat "$H/w19/.run/pid")" 454545
+[ -e "$H/w19/.run/start" ] && bad "start written into the new owner's lock" || ok
+rm -rf "$H/w19/.run"
 
 CASE="a lock that changed hands during a takeover and cannot be given back is reported"
 # A fake mv, on PATH for this run only: on the first swap of .run aside, the lock changes hands

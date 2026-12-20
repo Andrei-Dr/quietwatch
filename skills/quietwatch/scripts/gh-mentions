@@ -84,60 +84,80 @@ cands=$(jq -cs --argjson rs "$rs" --argjson rp "$rp" --argjson seen "$seen" '
 # Confirm before waking: GitHub keeps a thread's reason after the ask is over (every later comment
 # on a thread that once mentioned you is a "mention"), so each ask is checked against the subject.
 me="" teams="" got=""
-# get ARGS...: `gh api ARGS` into $got. Returns 44 when the subject is gone (the thread is
-# absorbed), 43 when it can't be read (the thread reports, unconfirmed); other failures fail the poll.
+# get ARGS...: `gh api ARGS` into $got. Returns 44 when the thing is gone (HTTP 404/410), 43 when
+# it can't be read (HTTP 403); any other failure fails the poll.
 get() {
   local rc=0
   got=$(gh_get "$@") || rc=$?
   case $rc in 0 | 43 | 44) return $rc ;; *) exit "$rc" ;; esac
 }
+# jqt ARGS...: jq -e as a test, 0 true and 1 false. Anything else (an answer that isn't the JSON
+# expected) fails the poll, so a thread is never absorbed on an unread answer.
+jqt() {
+  local rc=0
+  jq -e "$@" >/dev/null || rc=$?
+  [ $rc -le 1 ] || qw_die "unexpected GitHub answer (jq exit $rc)"
+  return $rc
+}
 # hit JSON [SINCE]: a body in JSON (objects, or pages of them) by someone else mentions @me; with
 # SINCE, only objects created or submitted at SINCE or later count.
 hit() {
-  jq -se --arg me "$me" --arg s "${2-}" '[.[] | if type == "array" then .[] else . end
+  jqt -s --arg me "$me" --arg s "${2-}" '[.[] | if type == "array" then .[] else . end
     | select(($s == "" or (.submitted_at // .created_at // "") >= $s)
         and ((.user.login // "") | ascii_downcase) != ($me | ascii_downcase))
-    | (.body // .commit.message // "") | test("(^|[^A-Za-z0-9-])@\($me)($|[^A-Za-z0-9/-])"; "i")] | any' \
-    <<<"$1" >/dev/null
+    | (.body // .commit.message // "") | test("(^|[^A-Za-z0-9-])@\($me)($|[^A-Za-z0-9/-])"; "i")] | any' <<<"$1"
+}
+# seek SINCE ARGS...: what `gh api ARGS` answers names @me (see hit). An answer that can't be read
+# (403) counts as a hit, reported unconfirmed; one that is gone (404) as no hit.
+seek() {
+  local s=$1 rc=0
+  shift
+  get "$@" || rc=$?
+  case $rc in 0) hit "$got" "$s" ;; 43) return 0 ;; *) return 1 ;; esac
 }
 # has_login JSON FIELD: me is among the logins of the array FIELD.
-has_login() { jq -e --arg me "$me" --arg f "$2" 'any(.[$f][]?; (.login | ascii_downcase) == ($me | ascii_downcase))' <<<"$1" >/dev/null; }
+has_login() { jqt --arg me "$me" --arg f "$2" 'any(.[$f][]?; (.login | ascii_downcase) == ($me | ascii_downcase))' <<<"$1"; }
 # mentioned REPO N URL LATEST: the latest comment, the subject if created since last_check, or a
 # comment or review since then (a later comment, often a bot's, can bury the mention) names @me.
+# A commit has no creation time: its latest comment decides, and without one it reports
+# unconfirmed. A deleted comment hides nothing; a deleted subject absorbs the thread.
 mentioned() {
-  local p=repos/$1/issues/$2 q
+  local p=repos/$1/issues/$2 q rc=0
   if [ -n "$4" ] && [ "$4" != "$3" ]; then
-    get "$4" || { [ $? -eq 43 ]; return; }
-    ! hit "$got" || return 0
+    get "$4" || rc=$?
+    case $rc in 0) ! hit "$got" || return 0 ;; 43) return 0 ;; esac
+    case $3 in */commits/*) [ $rc -ne 0 ]; return ;; esac
+  else
+    case $3 in */commits/*) return 0 ;; esac
   fi
   get "$3" || { [ $? -eq 43 ]; return; }
   ! hit "$got" "$since" || return 0
   [ -n "$2" ] || return 1
   q="since=$since&per_page=100"
-  get --paginate "$p/comments?$q" || { [ $? -eq 43 ]; return; }
-  ! hit "$got" || return 0
+  ! seek "" --paginate "$p/comments?$q" || return 0
   case $3 in */pulls/*) ;; *) return 1 ;; esac
   p=repos/$1/pulls/$2
-  get --paginate "$p/comments?$q" || { [ $? -eq 43 ]; return; }
-  ! hit "$got" || return 0
-  get --paginate "$p/reviews?per_page=100" || { [ $? -eq 43 ]; return; }
-  hit "$got" "$since"
+  ! seek "" --paginate "$p/comments?$q" || return 0
+  seek "$since" --paginate "$p/reviews?per_page=100"
 }
 # team_requested OWNER PR-JSON: one of my teams is among the PR's requested teams. Teams the
 # token can't list (no read:org) count as requested.
 team_requested() {
   local want rc=0
-  want=$(jq -c --arg o "$1" '[.requested_teams[]? | "\($o)/\(.slug)" | ascii_downcase]' <<<"$2")
+  want=$(jq -c --arg o "$1" '[.requested_teams[]? | "\($o)/\(.slug)" | ascii_downcase]' <<<"$2") ||
+    qw_die "unexpected GitHub answer for a pull request"
   [ "$want" != "[]" ] || return 1
   if [ -z "$teams" ]; then
     teams=$(gh_get --paginate "user/teams?per_page=100") || rc=$?
     case $rc in 0) ;; 43 | 44) teams=null ;; *) exit "$rc" ;; esac
-    [ "$teams" = null ] || teams=$(jq -cs '[add // [] | .[] | "\(.organization.login)/\(.slug)" | ascii_downcase]' <<<"$teams")
+    [ "$teams" = null ] || teams=$(jq -cs '[add // [] | .[] | "\(.organization.login)/\(.slug)" | ascii_downcase]' <<<"$teams") ||
+      qw_die "unexpected GitHub answer for user/teams"
   fi
   [ "$teams" != null ] || return 0
-  jq -e --argjson w "$want" 'any(.[]; . as $t | $w | index($t) != null)' <<<"$teams" >/dev/null
+  jqt --argjson w "$want" 'any(.[]; . as $t | $w | index($t) != null)' <<<"$teams"
 }
-# asks CANDIDATE: 0 when the thread still asks for you; 1 absorbs it silently.
+# asks CANDIDATE: 0 when the thread still asks for you; 1 absorbs it silently. It runs under `!`,
+# where set -e is off: every failure here exits or dies explicitly.
 asks() {
   local reason repo n url latest
   IFS=$'\037' read -r reason repo n url latest <<<"$(jq -r '[.reason, .repo, .n, .url, .latest] | join("\u001f")' <<<"$1")"

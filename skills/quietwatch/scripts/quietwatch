@@ -17,10 +17,11 @@
 #     The exit-0 first line then names the first poll of the confirming run.
 #   A poll where CMD exits non-zero is a failure and its output is ignored;
 #     --fails failures in a row (default 6) end the watch: exit 2, stderr tail printed.
-#   --timeout: a poll that runs longer (default 600 s, and never past the deadline)
-#     is killed with its whole process group and counts as a failed poll.
-#   --for: deadline, default 7d (units s m h d). Reached with the last poll quiet: exit 3;
-#     reached while polls are failing: exit 2.
+#   --timeout: a poll that runs longer (default 600 s) is killed with its whole process
+#     group and counts as a failed poll. No poll runs past the deadline: one cut off there
+#     is inconclusive (it neither counts nor resets, and its output is dropped).
+#   --for: deadline, default 7d (units s m h d). Reached with the last finished poll
+#     quiet: exit 3; while polls are failing, or before any poll finished: exit 2.
 #   --every: poll interval in seconds (a positive number), default 300.
 #   --once: one poll; prints the events, or "no changes"; exits. Skips the registry.
 #   --name NAME ([a-z0-9][a-z0-9._-]*): register the watch in
@@ -79,11 +80,8 @@ cmdline=${cmdline% }
 locked=0
 # mine: the lock still holds this watch's pid. Another starter that took it over while this one
 # was writing (its pid read empty) wins; this one exits 75 and touches nothing of the lock.
-mine() {
-  [ "$(rd "$run/pid")" = "$$" ] && return 0
-  echo "quietwatch: $name: another watch took the lock while this one started"
-  exit 75
-}
+lost() { echo "quietwatch: $name: another watch took the lock while this one started"; exit 75; }
+mine() { [ "$(rd "$run/pid")" = "$$" ] || lost; }
 if [ -n "$name" ] && [ $once -eq 0 ]; then
   dir=$ROOT/$name run=$dir/.run
   mkdir -p "$dir" || qw_die "cannot create $dir"
@@ -101,7 +99,8 @@ if [ -n "$name" ] && [ $once -eq 0 ]; then
     clear_stale "$run" "$pid" || true
   done
   [ $locked -eq 1 ] || qw_die "cannot take the lock $run"
-  echo "$$" >"$run/pid"
+  # noclobber: a starter that stalled past the grace finds the pid of the one that took over.
+  (set -C && echo "$$" >"$run/pid") 2>/dev/null || lost
   mine
   pstart $$ >"$run/start"
   qw_now >"$run/started"
@@ -162,29 +161,37 @@ found() {
   exit 0
 }
 
-# failed PREFIX: the exit-2 report, after $fails failed polls in a row ($why: how the last one failed).
+# failed PREFIX: the exit-2 report, after $fails failed polls in a row ($why: how the last one
+# failed; $work/ferr: its stderr).
 failed() {
   last_line="$1$fails failed poll(s) in a row, $why"
   echo "quietwatch: $last_line:"
-  tail -5 "$work/err"
+  tail -5 "$work/ferr"
   exit 2
 }
-# at_deadline: exit 3 only when the last poll succeeded quietly; a failing watch is no clean window.
+# at_deadline: exit 3 only when the last poll that finished succeeded quietly. A failing watch is no
+# clean window, and neither is one where every poll was cut off at the deadline.
 at_deadline() {
+  if [ $finished -eq 0 ]; then
+    last_line="deadline ($dur) reached before any poll finished (the last one was cut off at the deadline)"
+    echo "quietwatch: $last_line:"
+    tail -5 "$work/err"
+    exit 2
+  fi
   [ $fails -eq 0 ] || failed "deadline ($dur) reached while polls were failing: "
   last_line="deadline ($dur) reached with no change"
   echo "quietwatch: $last_line"
   exit 3
 }
 
-fails=0 have_base=0 hits=0 hit_at="" why=""
+fails=0 have_base=0 hits=0 hit_at="" why="" finished=0
 while :; do
   started=$(qw_now)
   t=$((deadline - $(date +%s)))
   [ $t -le "$timeout" ] || t=$timeout
   [ $t -ge 1 ] || t=1
   if poll "$t" "$@"; then
-    fails=0
+    fails=0 finished=1
     if [ $diff_mode -eq 1 ]; then
       if [ $have_base -eq 0 ]; then
         cp "$work/out" "$work/base"
@@ -212,12 +219,15 @@ while :; do
       hits=0
     fi
     if [ $once -eq 1 ]; then echo "no changes"; exit 0; fi
+  elif rc=$? && [ $timed_out -eq 1 ] && [ "$t" -lt "$timeout" ]; then
+    # Cut off by the deadline: inconclusive. It neither counts as a failure nor resets the count,
+    # and its output is dropped.
+    [ $once -eq 0 ] || at_deadline
   else
-    rc=$?
-    fails=$((fails + 1))
+    fails=$((fails + 1)) finished=1
+    cp "$work/err" "$work/ferr"
     why="last exit $rc"
-    if [ $timed_out -eq 1 ] && [ "$t" -lt "$timeout" ]; then why="last one cut off at the deadline"
-    elif [ $timed_out -eq 1 ]; then why="last one outlived --timeout (${t}s)"; fi
+    [ $timed_out -eq 0 ] || why="last one outlived --timeout (${t}s)"
     [ $once -eq 0 ] && [ $fails -lt "$fails_max" ] || failed ""
   fi
   [ "$(date +%s)" -lt "$deadline" ] || at_deadline
