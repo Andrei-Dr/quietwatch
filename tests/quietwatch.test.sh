@@ -1,0 +1,173 @@
+# quietwatch: poll loop, exit codes, --confirm, the --name registry, ls and stop.
+. "$(dirname "$0")/lib.sh"
+QW=$S/quietwatch
+H=$QUIETWATCH_HOME
+bg=""
+trap 'kill $bg 2>/dev/null; rm -rf "$T"' EXIT
+
+# $T/seq DIR: poll N prints line N of DIR/plan ("out TEXT", "quiet" or "fail").
+cat >"$T/seq" <<'EOF'
+#!/usr/bin/env bash
+n=$(($(cat "$1/n" 2>/dev/null || echo 0) + 1))
+echo "$n" >"$1/n"
+l=$(sed -n "${n}p" "$1/plan")
+case $l in "out "*) echo "${l#out }" ;; fail*) echo "boom $n" >&2; exit 1 ;; esac
+exit 0
+EOF
+chmod +x "$T/seq"
+plan() { rm -f "$T/n"; printf '%s\n' "$@" >"$T/plan"; }
+polls() { cat "$T/n"; }
+waitfor() { i=0; while [ ! -s "$1" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done; }
+waitgone() { i=0; while [ -e "$1" ] && [ $i -lt 60 ]; do sleep 0.1; i=$((i + 1)); done; }
+row() { printf '%s\n' "$1" | grep "^$2 "; }
+deadpid() { (exit 0) & d=$!; wait $d; echo $d; }
+
+CASE="event mode, old style without --"
+plan quiet "out hello"
+run "$QW" --every 0 "$T/seq" "$T"
+eq "$rc" 0
+has "$(printf '%s\n' "$out" | head -1)" "quietwatch: change found by the poll started at 20"
+eq "$(printf '%s\n' "$out" | tail -1)" hello
+eq "$(polls)" 2
+
+CASE="--fails ends the watch with exit 2"
+plan fail fail
+run "$QW" --every 0 --fails 2 -- "$T/seq" "$T"
+eq "$rc" 2
+has "$out" "quietwatch: 2 failed poll(s) in a row, last exit 1:"
+has "$out" "boom 2"
+
+CASE="deadline ends the watch with exit 3"
+plan quiet
+run "$QW" --every 0 --for 0s -- "$T/seq" "$T"
+eq "$rc" 3
+eq "$out" "quietwatch: deadline (0s) reached with no change"
+
+CASE="--once prints no changes"
+plan quiet
+run "$QW" --once -- "$T/seq" "$T"
+eq "$rc" 0
+eq "$out" "no changes"
+
+CASE="a check named ls runs after --"
+mkdir "$T/empty"
+run "$QW" --once -- ls "$T/empty"
+eq "$out" "no changes"
+
+CASE="--confirm 3: a quiet poll resets, a failed poll neither counts nor resets"
+plan "out a" quiet "out b" fail "out c" "out d"
+run "$QW" --every 0 --confirm 3 -- "$T/seq" "$T"
+eq "$rc" 0
+eq "$(printf '%s\n' "$out" | sed 1d)" d
+eq "$(polls)" 6
+
+CASE="--confirm 2 --diff: back to baseline resets, a new output restarts the count"
+plan "out base" "out x" "out base" "out y" "out z" fail "out z"
+run "$QW" --every 0 --diff --confirm 2 -- "$T/seq" "$T"
+eq "$rc" 0
+has "$out" "> z"
+has "$out" "< base"
+eq "$(polls)" 7
+
+CASE="bad arguments exit 64"
+run "$QW" --name Bad_Name -- true
+eq "$rc" 64
+run "$QW" --name ".hidden" -- true
+eq "$rc" 64
+run "$QW" --for soon -- true
+eq "$rc" 64
+run "$QW" --every
+eq "$rc" 64
+run "$QW" --confirm 0 -- true
+eq "$rc" 64
+
+CASE="--name registers the watch in .run"
+plan quiet
+CLAUDE_CODE_SESSION_ID=sess-1 CLAUDE_PID=$$ "$QW" --name w1 --every 300 -- "$T/seq" "$T" >"$T/w1.out" 2>&1 &
+w1=$!
+bg="$bg $w1"
+waitfor "$H/w1/.run/pid"
+eq "$(cat "$H/w1/.run/pid")" "$w1"
+eq "$(cat "$H/w1/.run/every")" 300
+eq "$(cat "$H/w1/.run/session")" sess-1
+eq "$(cat "$H/w1/.run/owner_pid")" "$$"
+has "$(cat "$H/w1/.run/cmd")" "seq"
+eq "$(cat "$H/w1/.run/cwd")" "$PWD"
+case $(cat "$H/w1/.run/started")/$(cat "$H/w1/.run/deadline") in
+  20[0-9][0-9]-*T*Z/20[0-9][0-9]-*T*Z) ok ;;
+  *) bad "started/deadline not UTC" ;;
+esac
+
+CASE="a second watch with the same name exits 75"
+run "$QW" --name w1 --every 0 -- "$T/seq" "$T"
+eq "$rc" 75
+has "$out" "quietwatch: w1 is already running (pid $w1 since 20"
+[ -d "$H/w1/.run" ] && ok || bad "the running watch lost its lock"
+
+CASE="--once skips the registry while the watch runs"
+run "$QW" --once --name w1 -- "$T/seq" "$T"
+eq "$rc" 0
+run "$QW" --once --name w4 -- true
+[ -e "$H/w4" ] && bad "--once created a watch dir" || ok
+
+CASE="ls shows a live watch"
+run "$QW" ls
+eq "$rc" 0
+has "$out" "NAME"
+has "$(row "$out" w1)" " live "
+has "$(row "$out" w1)" "$w1"
+
+CASE="stop TERMs a watch sleeping a long --every, which records exit 143"
+run "$QW" stop w1
+eq "$rc" 0
+has "$out" "stopped w1"
+waitgone "$H/w1/.run"
+[ -e "$H/w1/.run" ] && bad ".run left behind" || ok
+has "$(head -1 "$H/w1/last")" "exit=143 at=20"
+has "$(row "$("$QW" ls)" w1)" "exited 143"
+
+CASE="stop on a watch that is not running exits 1"
+run "$QW" stop w1
+eq "$rc" 1
+has "$out" "not running"
+run "$QW" stop nosuch
+eq "$rc" 1
+
+CASE="a stale lock is taken over and noted on stderr"
+sleep 30 &
+sp=$!
+bg="$bg $sp"
+mkdir -p "$H/w2/.run"
+echo "$sp" >"$H/w2/.run/pid"
+plan quiet
+run "$QW" --name w2 --every 0 --for 0s -- "$T/seq" "$T"
+eq "$rc" 3
+has "$err" "stale"
+[ -e "$H/w2/.run" ] && bad ".run left behind" || ok
+has "$(head -1 "$H/w2/last")" "exit=3 "
+kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null
+
+CASE="exit 0 records the first event line in last"
+plan "out the event"
+run "$QW" --name w5 --every 0 -- "$T/seq" "$T"
+eq "$rc" 0
+has "$(head -1 "$H/w5/last")" "line=the event"
+
+CASE="ls: dead and orphaned"
+mkdir -p "$H/w3/.run"
+deadpid >"$H/w3/.run/pid"
+plan quiet
+CLAUDE_PID=$(deadpid) "$QW" --name w6 --every 300 -- "$T/seq" "$T" >/dev/null 2>&1 &
+w6=$!
+bg="$bg $w6"
+waitfor "$H/w6/.run/pid"
+run "$QW" ls
+has "$(row "$out" w3)" " dead "
+has "$(row "$out" w6)" " orphaned "
+has "$(row "$out" w5)" "exited 0"
+run "$QW" stop w3
+eq "$rc" 1
+[ -e "$H/w3/.run" ] && bad "stop left the stale lock" || ok
+"$QW" stop w6 >/dev/null
+
+finish
