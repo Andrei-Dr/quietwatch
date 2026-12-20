@@ -19,13 +19,17 @@ CASE="usage: --state is required"
 run "$M"
 eq "$rc" 64
 
-CASE="the first run initializes the state silently"
-feed
+CASE="the first run checks the token, then initializes the state silently"
+gh403 "api notifications"
+run "$M" --state "$ST"
+[ "$rc" -ne 0 ] && ok || bad "exit 0 on 403"
+[ -e "$ST" ] && bad "state written on 403" || ok
+feed "$(n mention o/r PullRequest pulls/11 'Fix the parser')"
 run "$M" --state "$ST"
 eq "$rc" 0
 eq "$out" ""
 [ -n "$(js .last_check "$ST")" ] && ok || bad "no last_check"
-eq "$(ghcalls)" ""
+has "$(ghcalls)" "notifications?participating=true"
 
 CASE="mentions, review requests, team mentions and assignments, one line each"
 state0

@@ -37,12 +37,8 @@ if [ $ack -eq 1 ]; then qw_ack "$state"; exit 0; fi
 [ ${#reasons[@]} -gt 0 ] || reasons=(review_requested mention team_mention assign)
 
 start=$(qw_now) # before the API call: the next last_check
-if [ ! -s "$state" ]; then
-  jq -n --arg now "$start" '{last_check: $now}' | qw_write "$state"
-  echo "initialized $state at $start" >&2
-  exit 0
-fi
-since=$(jq -r '.last_check // empty' "$state")
+since=$start
+[ ! -s "$state" ] || since=$(jq -r '.last_check // empty' "$state")
 [ -n "$since" ] || qw_die "no last_check in $state (delete it to start over)"
 
 rc=0
@@ -52,6 +48,11 @@ case $rc in
   43 | 44) qw_die "GitHub refused the notifications API (HTTP $((rc - 40 + 400))): the gh token needs the notifications or repo scope (gh auth refresh -s notifications)" ;;
   *) exit "$rc" ;;
 esac
+if [ ! -s "$state" ]; then # the first run: the call above only proves the token can read
+  jq -n --arg now "$start" '{last_check: $now}' | qw_write "$state"
+  echo "initialized $state at $start" >&2
+  exit 0
+fi
 
 rs=$(jq -cn '$ARGS.positional' --args "${reasons[@]}")
 rp=$(jq -cn '$ARGS.positional' --args ${repos[@]+"${repos[@]}"})
