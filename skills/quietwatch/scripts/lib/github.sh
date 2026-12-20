@@ -3,9 +3,9 @@
 # Portable to bash 3.2 and to both BSD and GNU tools.
 
 # gh_get ARGS...: run `gh api ARGS` and print the response. Returns 44 on HTTP 404 or 410
-# (not found, or deleted) and 43 on HTTP 403 (gh's message is dropped, so the caller decides),
-# else gh's own exit status (with gh's message on stderr). gh prints an error body on stdout;
-# that is never printed.
+# (not found, or deleted; gh's message is dropped, so the caller decides), 43 on HTTP 403,
+# else gh's own exit status. Every failure but 404/410 leaves gh's message on stderr.
+# gh prints an error body on stdout; that is never printed.
 gh_get() {
   local e out rc=0
   e=$(mktemp "${TMPDIR:-/tmp}/qwgh.XXXXXX") || return 1
@@ -13,10 +13,9 @@ gh_get() {
   if [ $rc -ne 0 ]; then
     if grep -Eq '\(HTTP (404|410)\)' "$e"; then
       rc=44
-    elif grep -q '(HTTP 403)' "$e"; then
-      rc=43
     else
       cat "$e" >&2
+      if grep -q '(HTTP 403)' "$e"; then rc=43; fi
     fi
   fi
   rm -f "$e"

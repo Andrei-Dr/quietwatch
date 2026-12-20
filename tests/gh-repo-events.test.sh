@@ -147,6 +147,13 @@ eq "$out" "PR #1 closed or merged"
 eq "$(ghcalls | grep -c "repos/$R/issues/1 ")" 1
 rm -f "$ST.pending"
 
+CASE="a 403 on the closed_by lookup fails the poll and says why"
+gh403 "api repos/$R/issues/1"
+run "$G" --repo $R --state "$ST"
+[ "$rc" -ne 0 ] && ok || bad "exit 0 on 403"
+has "$err" "HTTP 403"
+nopending
+
 CASE="a PR GitHub deleted (410) reports as closed instead of failing the poll"
 ghfix "api repos/$R/issues/1" '{"message":"This issue was deleted"}' 1 "gh: This issue was deleted (HTTP 410)"
 run "$G" --repo $R --state "$ST"
