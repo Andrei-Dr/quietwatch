@@ -78,6 +78,36 @@ has "$out" "> z"
 has "$out" "< base"
 eq "$(polls)" 7
 
+CASE="--confirm: a report still unconfirmed at the deadline is exit 0, marked unconfirmed"
+run "$QW" --every 0.5 --for 2 --confirm 20 -- echo x
+eq "$rc" 0
+first=$(printf '%s\n' "$out" | head -1)
+has "$first" "quietwatch: change found by the poll started at 20"
+has "$first" "Z, unconfirmed ("
+has "$first" " of 20 polls) when the deadline came"
+eq "$(printf '%s\n' "$out" | sed 1d)" x
+
+CASE="--confirm --diff: a change still unconfirmed at the deadline is exit 0 with its diff"
+rm -f "$T/mark"
+run "$QW" --every 0.5 --for 2 --diff --confirm 20 -- bash -c '[ -e "$0" ] && echo y || { : >"$0"; echo base; }' "$T/mark"
+eq "$rc" 0
+has "$(printf '%s\n' "$out" | head -1)" " of 20 polls) when the deadline came"
+has "$out" "< base"
+has "$out" "> y"
+
+CASE="--confirm: a report that cleared before the deadline is gone: exit 3"
+plan "out x" quiet
+run "$QW" --every 0.5 --for 2 --confirm 2 -- "$T/seq" "$T"
+eq "$rc" 3
+eq "$out" "quietwatch: deadline (2) reached with no change"
+
+CASE="--confirm: a final poll the deadline cuts off leaves the report unconfirmed: exit 0"
+rm -f "$T/mark"
+run "$QW" --every 1 --for 3 --confirm 2 -- bash -c '[ -e "$0" ] && exec sleep 10; : >"$0"; echo x' "$T/mark"
+eq "$rc" 0
+has "$(printf '%s\n' "$out" | head -1)" ", unconfirmed (1 of 2 polls) when the deadline came"
+eq "$(printf '%s\n' "$out" | sed 1d)" x
+
 CASE="bad arguments exit 64"
 run "$QW" --name Bad_Name -- true
 eq "$rc" 64

@@ -47,7 +47,7 @@ It prints one row per watch, with these columns: NAME, STATUS, PID, SINCE/AT, EV
 | `live` | running, and the session that armed it is alive | nothing; its exit will wake that session |
 | `orphaned` | running, but the Claude process that armed it is gone, so its exit would wake nobody | `$Q/quietwatch stop NAME`, then re-arm it from a live session |
 | `dead` | `.run` is there but its process is gone (kill -9, reboot) | re-arm (the new watch takes over the stale lock), or `stop NAME` to clear it |
-| `exited 0` | it fired | if `state*.json.pending` exists, the lines were never acked: handle them, ack, re-arm |
+| `exited 0` | it fired; or, with `--confirm`, the deadline came while a report was still unconfirmed (its first line says `unconfirmed (K of N polls)`) | if `state*.json.pending` exists, the lines were never acked: handle them, ack, re-arm |
 | `exited 2` | its check kept failing, or the deadline came while polls were failing or before any poll finished | run the check by hand (`--once`), fix auth or network, re-arm |
 | `exited 3` | its deadline passed, and the last poll that finished succeeded quietly (a poll the deadline cuts off doesn't count) | re-arm if still wanted; for a deploy window, that means clean |
 | `exited 143` / `exited 130` | stopped by TERM or INT | re-arm only if it should still run |

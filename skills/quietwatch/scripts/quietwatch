@@ -14,14 +14,17 @@
 #   --confirm N: the report (with --diff: the same changed output) must hold for
 #     N successful polls in a row (default 1). A quiet poll, or with --diff the
 #     baseline again, resets the count; a failed poll neither counts nor resets.
-#     The exit-0 first line then names the first poll of the confirming run.
+#     The exit-0 first line then names the first poll of the confirming run. A report
+#     still short of N when the deadline comes is exit 0 too, its first line marked
+#     ", unconfirmed (K of N polls) when the deadline came"; one a quiet poll cleared is gone.
 #   A poll where CMD exits non-zero is a failure and its output is ignored;
 #     --fails failures in a row (default 6) end the watch: exit 2, stderr tail printed.
 #   --timeout: a poll that runs longer (default 600 s) is killed with its whole process
 #     group and counts as a failed poll. No poll runs past the deadline: one cut off there
 #     is inconclusive (it neither counts nor resets, and its output is dropped).
 #   --for: deadline, default 7d (units s m h d). Reached with the last finished poll
-#     quiet: exit 3; while polls are failing, or before any poll finished: exit 2.
+#     quiet and no unconfirmed report: exit 3; while polls are failing, or before any
+#     poll finished: exit 2.
 #   --every: poll interval in seconds (a positive number), default 300.
 #   --once: one poll; prints the events, or "no changes"; exits. Skips the registry.
 #   --name NAME ([a-z0-9][a-z0-9._-]*): register the watch in
@@ -153,10 +156,11 @@ poll() {
   return $r
 }
 nap() { sleep "$1" & kid=$!; wait "$kid" 2>/dev/null; kid=""; }
-# found TIME FILE: the exit-0 report; FILE holds what to print after the first line.
+# found TIME FILE FIRST [NOTE]: the exit-0 report; FILE holds what to print after the first line,
+# FIRST the output whose first line goes to NAME/last, NOTE what ends the first line.
 found() {
   last_line=$(sed -n 1p "$3")
-  echo "quietwatch: change found by the poll started at $1"
+  echo "quietwatch: change found by the poll started at $1${4-}"
   cat "$2"
   exit 0
 }
@@ -170,8 +174,14 @@ failed() {
   exit 2
 }
 # at_deadline: exit 3 only when the last poll that finished succeeded quietly. A failing watch is no
-# clean window, and neither is one where every poll was cut off at the deadline.
+# clean window, and neither is one where every poll was cut off at the deadline. A report still
+# short of --confirm is never "no change": it is exit 0, marked unconfirmed.
 at_deadline() {
+  if [ $hits -gt 0 ]; then
+    local f=$work/cand note=", unconfirmed ($hits of $confirm polls) when the deadline came"
+    if [ $diff_mode -eq 1 ]; then diff "$work/base" "$work/cand" >"$work/diff"; f=$work/diff; fi
+    found "$hit_at" "$f" "$work/cand" "$note"
+  fi
   if [ $finished -eq 0 ]; then
     last_line="deadline ($dur) reached before any poll finished (the last one was cut off at the deadline)"
     echo "quietwatch: $last_line:"
@@ -214,6 +224,7 @@ while :; do
     elif [ -s "$work/out" ]; then
       [ $hits -gt 0 ] || hit_at=$started
       hits=$((hits + 1))
+      cp "$work/out" "$work/cand" # the report, should the deadline come before it is confirmed
       [ $once -eq 0 ] && [ $hits -lt "$confirm" ] || found "$hit_at" "$work/out" "$work/out"
     else
       hits=0
