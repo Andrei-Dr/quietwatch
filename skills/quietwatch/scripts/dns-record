@@ -1,5 +1,63 @@
 #!/usr/bin/env bash
-# dns-record: a quietwatch check. Not built yet.
-case ${1-} in -h | --help) echo "usage: dns-record (not built yet)"; exit 0 ;; esac
-echo "dns-record: not built yet" >&2
-exit 70
+# dns-record: a quietwatch check. One DNS query; the answer set, or a line once it holds a value.
+set -euo pipefail
+src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
+here=$(cd "$(dirname "$src")" && pwd)
+. "$here/lib/qw.sh"
+. "$here/lib/ops.sh"
+
+usage='usage: dns-record --name HOST [--type A] [--server IP] [--expect VALUE]
+--expect VALUE: prints "HOST TYPE now VALUE" once the answer set holds VALUE (whole answer, as
+  dig prints it: a trailing dot on names is optional, TXT keeps its quotes); quiet otherwise.
+Without --expect: prints the sorted answers, one per line, for `quietwatch --diff` (the first
+  poll is the baseline; the watch ends when the set changes). A CNAME chain lists its targets.
+NXDOMAIN is an empty answer. A timeout, SERVFAIL or REFUSED is a failed poll (exit 1), so a
+flaky resolver never looks like a deleted record. Queries use dig +time=3 +tries=2.'
+
+name='' type=A server='' expect=''
+while [ $# -gt 0 ]; do
+  case $1 in
+    -h | --help) printf '%s\n' "$usage"; exit 0 ;;
+    --name) ops_val $#; name=$2; shift 2 ;;
+    --type) ops_val $#; type=$(printf '%s' "$2" | tr '[:lower:]' '[:upper:]'); shift 2 ;;
+    --server) ops_val $#; server=$2; shift 2 ;;
+    --expect) ops_val $#; expect=$2; shift 2 ;;
+    *) qw_usage "$usage" ;;
+  esac
+done
+case $name in '' | [-+@]* | *[[:space:]]*) qw_usage "$usage" ;; esac
+case $type in '' | *[!A-Z0-9]*) qw_usage "$usage" ;; esac
+case $server in [-+@]* | *[[:space:]]*) qw_usage "$usage" ;; esac
+ops_need dig
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/dns-record.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+args=(+time=3 +tries=2 +noall +comments +answer)
+[ -z "$server" ] || args+=("@$server")
+
+rc=0
+dig "${args[@]}" "$name" "$type" >"$tmp/out" 2>"$tmp/err" || rc=$?
+if [ "$rc" -ne 0 ]; then
+  e=$(cat "$tmp/err" "$tmp/out" | sed -n 's/^;; //p' | head -1)
+  qw_die "dig failed (exit $rc): ${e:-no message}"
+fi
+st=$(sed -n 's/.*status: \([A-Z]*\).*/\1/p' "$tmp/out" | tail -1)
+case $st in
+  NOERROR | NXDOMAIN) ;;
+  '') qw_die "dig got no reply for $name $type" ;;
+  *) qw_die "$name $type: resolver answered $st" ;;
+esac
+
+# Answer records are "name TTL class type rdata"; keep the rdata as dig +short would print it.
+grep -v -e '^;' -e '^[[:space:]]*$' "$tmp/out" |
+  sed -E 's/^[^[:space:]]+[[:space:]]+[0-9]+[[:space:]]+[A-Za-z0-9]+[[:space:]]+[A-Za-z0-9-]+[[:space:]]+//' |
+  LC_ALL=C sort >"$tmp/ans" || true
+
+if [ -n "$expect" ]; then
+  v=${expect%.}
+  if grep -Fxq -e "$v" -e "$v." "$tmp/ans"; then
+    printf '%s %s now %s\n' "$name" "$type" "$expect"
+  fi
+else
+  cat "$tmp/ans"
+fi
