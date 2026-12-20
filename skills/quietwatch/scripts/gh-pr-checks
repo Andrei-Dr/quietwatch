@@ -52,7 +52,7 @@ if [ -n "$pr" ]; then
   list=$(jq -c 'map({name, s: (if .bucket == "pending" then "pending"
     elif .bucket == "pass" or .bucket == "skipping" then "pass" else "fail" end)})' <<<"$raw")
 else
-  runs=$(gh api "repos/$repo/commits/$ref/check-runs?per_page=100")
+  runs=$(gh api --paginate "repos/$repo/commits/$ref/check-runs?per_page=100" --jq '.check_runs[]' | jq -sc '{check_runs: .}')
   st=$(gh api "repos/$repo/commits/$ref/status?per_page=100")
   sha=$(jq -r .sha <<<"$st")
   label=${sha:0:7}
