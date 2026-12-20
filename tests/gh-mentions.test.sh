@@ -236,6 +236,28 @@ has "$err" "HTTP 502"
 eq "$(js .last_check "$ST")" "$T0"
 [ -e "$ST.pending" ] && bad "pending after a failed poll" || ok
 
+CASE="mention: a deleted comment hides nothing; a deleted subject absorbs the thread"
+state0
+feedat "$D" "$(n mention o/r Issue issues/71 'Latest deleted, new body names me' '' issues/comments/7101)" \
+  "$(n mention o/r PullRequest pulls/72 'Comments gone, a review names me' '' issues/comments/7201)" \
+  "$(n mention o/r Issue issues/73 'Subject deleted' '' issues/comments/7301)"
+gh404 "api repos/o/r/issues/comments/7101"
+c issues/71 '{"body":"@me look","created_at":"2026-01-01T12:00:00Z"}'
+gh404 "api repos/o/r/issues/comments/7201"
+c pulls/72 '{"body":"","created_at":"2025-06-01T00:00:00Z"}'
+gh404 "api repos/o/r/issues/72/comments"
+c pulls/72/comments '[]'
+c pulls/72/reviews '[{"body":"@me ok?","user":{"login":"erin"},"submitted_at":"2026-01-01T13:00:00Z"}]'
+gh404 "api repos/o/r/issues/comments/7301"
+gh404 "api repos/o/r/issues/73"
+run "$M" --state "$ST"
+eq "$rc" 0
+eq "$out" "mention o/r #71: Latest deleted, new body names me
+mention o/r #72: Comments gone, a review names me"
+lacks "$(ghcalls)" "repos/o/r/issues/73/comments"
+eq "$(js '.seen | length' "$ST.pending")" 3
+rm -f "$ST.pending"
+
 CASE="an answer that isn't JSON fails the poll instead of absorbing the thread"
 for th in "$(n assign o/r Issue issues/81 'HTML subject')" "$(n mention o/r Issue issues/82 'HTML comment' '' issues/comments/8201)"; do
   state0
