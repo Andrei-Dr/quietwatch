@@ -44,26 +44,36 @@ qw_secret() {
 }
 
 # qw_curl_header NAME VALUE CURL_ARGS...: run curl with one extra header, passed as a curl config
-# on stdin so its value never reaches argv. The request body therefore can't come from stdin.
+# on stdin so its value never reaches argv. -q first: ~/.curlrc must not change the result. The request body therefore can't come from stdin.
 qw_curl_header() {
   local h=$1 v=$2
   shift 2
   v=$(printf '%s' "$v" | sed 's/\\/\\\\/g; s/"/\\"/g')
-  printf 'header = "%s: %s"\n' "$h" "$v" | curl -K - "$@"
+  printf 'header = "%s: %s"\n' "$h" "$v" | curl -q -K - "$@"
 }
 
 # qw_write FILE: write stdin to FILE atomically (a temp file in the same directory, then mv).
+# An empty write is refused and FILE is left alone: in `jq ... | qw_write FILE` a failed producer
+# writes nothing, and that must never truncate a state file.
 qw_write() {
   local t
   mkdir -p "$(dirname "$1")"
   t=$(mktemp "$1.XXXXXX") || qw_die "cannot write $1"
-  if cat >"$t"; then mv "$t" "$1"; else rm -f "$t"; return 1; fi
+  if cat >"$t" && [ -s "$t" ]; then mv "$t" "$1"; else rm -f "$t"; return 1; fi
+}
+
+# qw_json_write FILE: qw_write, but only valid JSON reaches FILE. Use it for every state file.
+qw_json_write() {
+  local t
+  mkdir -p "$(dirname "$1")"
+  t=$(mktemp "$1.XXXXXX") || qw_die "cannot write $1"
+  if cat >"$t" && [ -s "$t" ] && jq empty "$t" 2>/dev/null; then mv "$t" "$1"; else rm -f "$t"; return 1; fi
 }
 
 # The --ack protocol for JSON state files (references/writing-checks.md):
 # a poll that reports events writes the new state to FILE.pending and leaves FILE alone;
 # qw_ack FILE applies it after the events were handled (its top-level keys replace FILE's).
-qw_pending_write() { qw_write "$1.pending"; }
+qw_pending_write() { qw_json_write "$1.pending"; }
 
 # qw_save_state FILE EVENTS: write stdin to FILE.pending when EVENTS is 1 (the poll reported
 # something); otherwise to FILE, dropping a stale FILE.pending (a quiet poll moves the cursor).
@@ -71,7 +81,7 @@ qw_save_state() {
   if [ "$2" = 1 ]; then
     qw_pending_write "$1"
   else
-    qw_write "$1" && rm -f "$1.pending"
+    qw_json_write "$1" && rm -f "$1.pending"
   fi
 }
 
@@ -81,9 +91,9 @@ qw_ack() {
     return 0
   fi
   if [ -s "$1" ]; then
-    jq -s '.[0] + .[1]' "$1" "$1.pending" | qw_write "$1"
+    jq -s '.[0] + .[1]' "$1" "$1.pending" | qw_json_write "$1" || qw_die "cannot apply $1.pending; both files left as they were"
   else
-    qw_write "$1" <"$1.pending"
+    qw_json_write "$1" <"$1.pending" || qw_die "$1.pending is not valid JSON; left as it was"
   fi
   rm -f "$1.pending"
   printf '%s: acked %s\n' "$qw_name" "$1" >&2

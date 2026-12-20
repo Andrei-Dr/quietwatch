@@ -9,7 +9,7 @@ Every wake pays the whole session context, so a watcher never wakes the session 
 
 ```bash
 Q="${CLAUDE_SKILL_DIR}/scripts"      # the references call this directory $Q
-$Q/quietwatch --name NAME [--every SECS] [--for DUR] [--confirm N] [--fails N] [--diff] [--once] -- CHECK [ARG...]
+$Q/quietwatch --name NAME [--every SECS] [--for DUR] [--timeout SECS] [--confirm N] [--fails N] [--diff] [--once] -- CHECK [ARG...]
 $Q/quietwatch ls                       # every watch: live, orphaned, or how it last exited
 $Q/quietwatch stop NAME                # stop a live watch
 ```
@@ -17,7 +17,7 @@ $Q/quietwatch stop NAME                # stop a live watch
 | exit | meaning | next step |
 |---|---|---|
 | 0 | the check reported something (with `--diff`: its output changed) | handle it, `--ack` the check if it has one, re-arm |
-| 2 | `--fails` polls in a row failed (default 6) | fix the check (auth, network), re-arm |
+| 2 | `--fails` polls in a row failed or outlived `--timeout` (default 6) | fix the check (auth, network), re-arm |
 | 3 | the `--for` deadline passed quietly (default 7d) | re-arm if still wanted; for a deploy window this means "clean" |
 | 75 | a watch with this `--name` is already running | leave it; don't start a second one |
 
@@ -48,5 +48,5 @@ To write your own check, or for the `--ack` protocol, secrets and metrics, read 
 - A recurring CronCreate / ScheduleWakeup prompt whose usual answer is "no changes".
 - A Monitor for a long watch: it expires after 30 minutes at most, and every re-arm is a wake.
 - Watch tools, state or contracts in /tmp.
-- A secret in a check's arguments: pass the name of an environment variable instead (`--url-env`, `--token-env`).
+- A secret in a check's arguments: pass the name of an environment variable instead (`--url-env`, `--key-env`).
 - Marking events handled by editing a state file by hand: use the check's `--ack`.

@@ -29,7 +29,7 @@ A check filters out what you did yourself: your GitHub login, your pushes and me
 
 Never put a secret in a check's arguments: `ps` shows them, and `quietwatch ls` records the command line.
 
-- Take the name of an environment variable (`--url-env DATABASE_URL`, `--token-env API_KEY`) and read it with `qw_secret NAME`.
+- Take the name of an environment variable (`--url-env DATABASE_URL`, `--key-env API_KEY`) and read it with `qw_secret NAME`.
 - Send a header to curl with `qw_curl_header` (a curl config on stdin), never with `-H`.
 - Never print a secret, in errors either.
 
@@ -42,7 +42,8 @@ When `QW_METRICS` names a file, a check appends `KEY VALUE` lines for what it me
 Target bash 3.2 (macOS `/bin/bash`) and both BSD and GNU tools.
 
 - No associative arrays, `mapfile`, `${x,,}`, `date -d` (except as the fallback after BSD `date -r`, as `qw_utc` does), `sed -i`, `grep -P`, `readlink -f`, `timeout` or `flock`.
-- Bound every network call: `curl --max-time`, `PGCONNECT_TIMEOUT`, `dig +time=N +tries=N`.
+- Bound every network call: `curl --max-time`, `PGCONNECT_TIMEOUT`, `dig +time=N +tries=N`. quietwatch also kills a poll that outlives its `--timeout` and counts it as failed, which is the only bound on tools like `gh`.
+- Start curl with `-q` so `~/.curlrc` can't change the result.
 - Expand a possibly empty array as `${a[@]+"${a[@]}"}` under `set -u`.
 
 ## Helpers
@@ -63,7 +64,8 @@ src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *
 | `qw_secs DUR` | `90`, `5m`, `2h`, `7d` in seconds |
 | `qw_secret NAME` | the value of environment variable NAME; exit 64 if unset |
 | `qw_curl_header NAME VALUE ARGS...` | curl with a header that never reaches argv |
-| `qw_write FILE` | write stdin to FILE atomically |
+| `qw_write FILE` | write stdin to FILE atomically; an empty write is refused and FILE kept |
+| `qw_json_write FILE` | the same, and only valid JSON lands: use it for state files |
 | `qw_save_state FILE EVENTS` | the end of a poll: stdin to `FILE.pending` if EVENTS is 1, else to `FILE` |
 | `qw_pending_write FILE`, `qw_ack FILE` | the `--ack` protocol above |
 | `qw_metric KEY VALUE` | record a measurement when `QW_METRICS` is set |
