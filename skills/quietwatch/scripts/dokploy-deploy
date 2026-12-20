@@ -1,5 +1,78 @@
 #!/usr/bin/env bash
-# dokploy-deploy: a quietwatch check. Not built yet.
-case ${1-} in -h | --help) echo "usage: dokploy-deploy (not built yet)"; exit 0 ;; esac
-echo "dokploy-deploy: not built yet" >&2
-exit 70
+# dokploy-deploy: a quietwatch check. Reports when the Dokploy deployment of a commit ends.
+set -euo pipefail
+src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
+here=$(cd "$(dirname "$src")" && pwd)
+. "$here/lib/qw.sh"
+. "$here/lib/ops.sh"
+
+usage='usage: dokploy-deploy --app APP_ID --sha SHA [--url-env NAME] [--key-env NAME]
+Finds the newest deployment of application APP_ID whose description carries the commit SHA
+(7+ hex characters, a prefix of a full 40-character SHA) and prints, once it ends:
+  deploy <sha7> done in Ns | deploy <sha7> failed: <message> | deploy <sha7> cancelled
+  deploy <sha7> status <s>   (any other final status)
+Quiet while there is no such deployment yet, or it is queued or running.
+--url-env names the variable with the Dokploy base URL (default DOKPLOY_URL); --key-env the
+one with the API key (default DOKPLOY_API_KEY), sent as a header that never reaches argv.
+HTTP or JSON errors fail the poll. Metrics: deploy_status, deploy_secs.'
+
+app='' sha='' urlenv=DOKPLOY_URL keyenv=DOKPLOY_API_KEY
+while [ $# -gt 0 ]; do
+  case $1 in
+    -h | --help) printf '%s\n' "$usage"; exit 0 ;;
+    --app) ops_val $#; app=$2; shift 2 ;;
+    --sha) ops_val $#; sha=$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]'); shift 2 ;;
+    --url-env) ops_val $#; urlenv=$2; shift 2 ;;
+    --key-env) ops_val $#; keyenv=$2; shift 2 ;;
+    *) qw_usage "$usage" ;;
+  esac
+done
+case $app in '' | *[!A-Za-z0-9_-]*) qw_usage "$usage" ;; esac
+case $sha in '' | *[!0-9a-f]*) qw_usage "$usage" ;; esac
+[ ${#sha} -ge 7 ] && [ ${#sha} -le 40 ] || qw_usage "$usage"
+base=$(qw_secret "$urlenv")
+key=$(qw_secret "$keyenv")
+ops_oneline "$key" || qw_die "the value of $keyenv contains a line break" 64
+ops_need curl jq
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/dokploy-deploy.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+
+rc=0
+qw_curl_header x-api-key "$key" -sS -f --max-time 20 -o "$tmp/body" \
+  "${base%/}/api/deployment.all?applicationId=$app" 2>"$tmp/err" || rc=$?
+if [ "$rc" -ne 0 ]; then
+  e=$(sed -n '/./{p;q;}' "$tmp/err")
+  e=${e//"$key"/[redacted]}
+  qw_die "Dokploy request failed: ${e:-curl exit $rc}"
+fi
+
+# One line each: status, duration in seconds (or empty), error message. Nothing when no match.
+rc=0
+jq -rs --arg sha "$sha" '
+  def secs: try (sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) catch null;
+  if length != 1 or (.[0] | type) != "array" then error("expected a JSON array") else .[0] end
+  | map(select((.description // "" | tostring | ascii_downcase
+      | [scan("(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])")]) | any(startswith($sha))))
+  | sort_by(.createdAt // "") | last
+  | if . == null then empty else
+      ((.finishedAt // null) | if . == null then null else secs end) as $f
+      | ((.startedAt // .createdAt // null) | if . == null then null else secs end) as $s
+      | (.status // "unknown" | tostring),
+        (if $f != null and $s != null then ($f - $s | floor | tostring) else "" end),
+        (.errorMessage // "" | tostring | gsub("[\r\n\t]+"; " ") | .[0:300])
+    end' "$tmp/body" >"$tmp/res" 2>"$tmp/jqerr" || rc=$?
+[ "$rc" -eq 0 ] || qw_die "Dokploy answered something that is not a deployment list"
+[ -s "$tmp/res" ] || exit 0
+
+{ IFS= read -r st || true; IFS= read -r secs || true; IFS= read -r msg || true; } <"$tmp/res"
+qw_metric deploy_status "$st"
+[ -z "$secs" ] || qw_metric deploy_secs "$secs"
+s7=${sha:0:7}
+case $st in
+  queued | running) ;;
+  done) if [ -n "$secs" ]; then echo "deploy $s7 done in ${secs}s"; else echo "deploy $s7 done"; fi ;;
+  error) echo "deploy $s7 failed: ${msg:-no message}" ;;
+  cancelled) echo "deploy $s7 cancelled" ;;
+  *) echo "deploy $s7 status $st" ;;
+esac
