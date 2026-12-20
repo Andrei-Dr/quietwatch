@@ -56,11 +56,11 @@ export LC_ALL=C
 # filt GREP_ARGS...: grep, where no match is fine and a bad expression is a usage error.
 filt() {
   local r=0
-  grep "$@" || r=$?
+  grep -a "$@" || r=$?
   [ "$r" -le 1 ] || qw_die "bad regular expression" 64
 }
 esc=$(printf '\033')
-tr -d '\r' <"$tmp/log" | sed "s/$esc\[[0-9;?]*[A-Za-z]//g" >"$tmp/clean"
+tr -d '\r\000' <"$tmp/log" | sed "s/$esc\[[0-9;?]*[A-Za-z]//g" >"$tmp/clean"
 if [ -n "$match" ]; then
   filt -E -- "$match" "$tmp/clean" >"$tmp/hits"
 else

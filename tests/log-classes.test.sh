@@ -91,6 +91,12 @@ poll
 eq "$out" "new error class (1 line): ERROR colored failure"
 rm -f "$T/log.err"
 
+CASE="a NUL byte in the log is dropped, not a binary-file match"
+rm -f "$ST" "$ST.pending"; : | logs; poll
+printf 'ERROR bad\000byte here\n' | logs
+poll
+eq "$out" "new error class (1 line): ERROR badbyte here"
+
 CASE="classes are cut at 160 characters"
 rm -f "$ST" "$ST.pending"; : | logs; poll
 long=$(printf 'ERROR %0170d' 0 | tr 0 x)
