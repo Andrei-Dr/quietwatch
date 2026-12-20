@@ -169,8 +169,13 @@ fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/quietwatch.XXXXXX")
 kid="" dog="" last_line="" timed_out=0
+main=$$
+# in_main: true in the watch itself. A child killed between its fork and its trap reset runs
+# these traps too, with the same $$; it must never remove the work dir or the lock.
+in_main() { [ "${BASHPID:-$(exec sh -c 'echo "$PPID"')}" = "$main" ]; }
 cleanup() {
   local rc=$?
+  in_main || return 0
   [ -z "$kid" ] || kill -TERM -- "-$kid" 2>/dev/null
   [ -z "$dog" ] || kill -TERM -- "-$dog" 2>/dev/null
   rm -rf "$work"

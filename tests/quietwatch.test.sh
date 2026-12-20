@@ -126,6 +126,14 @@ run "$QW" --timeout 1 --fails 2 --every 0.1 -- "$T/slow-once" "$T"
 eq "$rc" 0
 eq "$(printf '%s\n' "$out" | sed 1d)" done
 
+CASE="a fast check: a helper process killed right after its fork never runs the exit cleanup"
+for _ in 1 2; do
+  run "$QW" --name w12 --every 0.05 --for 1 -- true </dev/null
+  eq "$rc" 3
+  eq "$err" ""
+  has "$(head -1 "$H/w12/last")" "exit=3 "
+done
+
 CASE="--name registers the watch in .run"
 plan quiet
 CLAUDE_CODE_SESSION_ID=sess-1 CLAUDE_PID=$$ "$QW" --name w1 --every 300 -- "$T/seq" "$T" >"$T/w1.out" 2>&1 &
