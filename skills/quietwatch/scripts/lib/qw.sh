@@ -1,0 +1,82 @@
+# shellcheck shell=bash
+# qw.sh: shared helpers for quietwatch checks. Source it from a script in scripts/; don't run it.
+# Portable to bash 3.2 and to both BSD and GNU tools.
+
+qw_name=${0##*/}
+
+# qw_die MSG [CODE]: print "<check>: MSG" to stderr and exit CODE (default 1).
+qw_die() {
+  printf '%s: %s\n' "$qw_name" "$1" >&2
+  exit "${2:-1}"
+}
+
+# qw_usage TEXT: print usage to stderr and exit 64.
+qw_usage() {
+  printf '%s\n' "$1" >&2
+  exit 64
+}
+
+# qw_now: the current UTC time, 2026-01-02T03:04:05Z.
+qw_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# qw_secs DUR: 90, 90s, 5m, 2h or 7d in seconds. Returns 1 on a bad duration.
+qw_secs() {
+  local n u
+  n=${1%[smhd]}
+  u=${1#"$n"}
+  case $n in '' | *[!0-9]*) return 1 ;; esac
+  case $u in
+    '' | s) echo "$n" ;;
+    m) echo $((n * 60)) ;;
+    h) echo $((n * 3600)) ;;
+    d) echo $((n * 86400)) ;;
+  esac
+}
+
+# qw_secret NAME: print the value of environment variable NAME (capture it with $(...)).
+# Secrets travel by variable name, never in argv: ps and `quietwatch ls` show argv.
+qw_secret() {
+  case $1 in '' | [0-9]* | *[!A-Za-z0-9_]*) qw_die "not an environment variable name: $1" 64 ;; esac
+  printenv "$1" || qw_die "environment variable $1 is unset" 64
+}
+
+# qw_curl_header NAME VALUE CURL_ARGS...: run curl with one extra header, passed as a curl config
+# on stdin so its value never reaches argv. The request body therefore can't come from stdin.
+qw_curl_header() {
+  local h=$1 v=$2
+  shift 2
+  v=$(printf '%s' "$v" | sed 's/\\/\\\\/g; s/"/\\"/g')
+  printf 'header = "%s: %s"\n' "$h" "$v" | curl -K - "$@"
+}
+
+# qw_write FILE: write stdin to FILE atomically (a temp file in the same directory, then mv).
+qw_write() {
+  local t
+  mkdir -p "$(dirname "$1")"
+  t=$(mktemp "$1.XXXXXX") || qw_die "cannot write $1"
+  if cat >"$t"; then mv "$t" "$1"; else rm -f "$t"; return 1; fi
+}
+
+# The --ack protocol for JSON state files (references/writing-checks.md):
+# a poll that reports events writes the new state to FILE.pending and leaves FILE alone;
+# qw_ack FILE applies it after the events were handled (its top-level keys replace FILE's).
+qw_pending_write() { qw_write "$1.pending"; }
+
+qw_ack() {
+  if [ ! -s "$1.pending" ]; then
+    printf '%s: nothing pending for %s\n' "$qw_name" "$1" >&2
+    return 0
+  fi
+  if [ -s "$1" ]; then
+    jq -s '.[0] + .[1]' "$1" "$1.pending" | qw_write "$1"
+  else
+    qw_write "$1" <"$1.pending"
+  fi
+  rm -f "$1.pending"
+  printf '%s: acked %s\n' "$qw_name" "$1" >&2
+}
+
+# qw_metric KEY VALUE: record a measurement when QW_METRICS names a file (deploy-window reads it).
+qw_metric() {
+  [ -z "${QW_METRICS-}" ] || printf '%s %s\n' "$1" "$2" >>"$QW_METRICS"
+}
