@@ -38,11 +38,18 @@ ops_need curl jq
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/dokploy-deploy.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 
+# The URL goes in the stdin config too: a Dokploy URL with credentials must not reach argv.
+url="${base%/}/api/deployment.all?applicationId=$app"
+ops_oneline "$url" || qw_die "the value of $urlenv contains a line break" 64
 rc=0
-qw_curl_header x-api-key "$key" -sS -f --max-time 20 -o "$tmp/body" \
-  "${base%/}/api/deployment.all?applicationId=$app" 2>"$tmp/err" || rc=$?
+ops_curl_conf url "$url" header "x-api-key: $key" |
+  curl -q -sS -f --max-time 20 -o "$tmp/body" -K - 2>"$tmp/err" || rc=$?
 if [ "$rc" -ne 0 ]; then
   e=$(sed -n '/./{p;q;}' "$tmp/err")
+  label=$(ops_url_label "$base")
+  b=${base%/}
+  e=${e//"$url"/$label}
+  e=${e//"$b"/$label}
   e=${e//"$key"/[redacted]}
   qw_die "Dokploy request failed: ${e:-curl exit $rc}"
 fi

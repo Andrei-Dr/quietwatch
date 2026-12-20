@@ -4,6 +4,7 @@ export CURL_LOG=$T/curl
 fake curl <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$CURL_LOG.argv"
+printf '%s' "$1" >"$CURL_LOG.first"
 o='' f=0 k=0
 while [ $# -gt 0 ]; do
   case $1 in
@@ -17,7 +18,7 @@ while [ $# -gt 0 ]; do
 done
 [ $k = 1 ] && cat >"$CURL_LOG.conf"
 code=$(cat "$CURL_LOG.code" 2>/dev/null || echo 200)
-if [ $f = 1 ] && [ "$code" -ge 400 ]; then echo "curl: (22) The requested URL returned error: $code" >&2; exit 22; fi
+if [ $f = 1 ] && [ "$code" -ge 400 ]; then u=$(sed -n 's/^url = "\(.*\)"$/\1/p' "$CURL_LOG.conf" 2>/dev/null); echo "curl: (22) The requested URL returned error: $code $u" >&2; exit 22; fi
 if [ -n "$o" ]; then cat "$CURL_LOG.body" >"$o"; else cat "$CURL_LOG.body"; fi
 EOF
 reset() { rm -f "$CURL_LOG".* "$T/metrics"; }
@@ -38,7 +39,9 @@ body <<EOF
 EOF
 run "$D" --app APP_1 --sha "$SHA"
 eq "$rc" 0; eq "$out" ""
-eq "$(cat "$CURL_LOG.url")" "https://dokploy.example.com/api/deployment.all?applicationId=APP_1"
+has "$(cat "$CURL_LOG.conf")" 'url = "https://dokploy.example.com/api/deployment.all?applicationId=APP_1"'
+lacks "$(cat "$CURL_LOG.argv")" "dokploy.example.com"
+eq "$(cat "$CURL_LOG.first")" "-q"
 has "$(cat "$CURL_LOG.conf")" 'header = "x-api-key: k3y-SECRET\"x"'
 lacks "$(cat "$CURL_LOG.argv")" "k3y-SECRET"
 has "$(cat "$CURL_LOG.argv")" "-f"
@@ -127,8 +130,15 @@ reset; echo '[]' | body
 export HUB_URL=https://hub.example.com HUB_KEY=other-KEY
 run "$D" --app APP_2 --sha "$SHA" --url-env HUB_URL --key-env HUB_KEY
 eq "$rc" 0
-eq "$(cat "$CURL_LOG.url")" "https://hub.example.com/api/deployment.all?applicationId=APP_2"
+has "$(cat "$CURL_LOG.conf")" 'url = "https://hub.example.com/api/deployment.all?applicationId=APP_2"'
 has "$(cat "$CURL_LOG.conf")" "x-api-key: other-KEY"
+
+CASE="a URL with credentials never reaches argv or the error text"
+reset; echo 503 >"$CURL_LOG.code"; echo '[]' | body
+export CRED_URL='https://u:s3cretURL@dokploy.example.com'
+run "$D" --app APP_1 --sha "$SHA" --url-env CRED_URL
+[ "$rc" -ne 0 ] && ok || bad "exit 0"; lacks "$(cat "$CURL_LOG.argv")" s3cretURL; lacks "$err" s3cretURL
+has "$(cat "$CURL_LOG.conf")" "s3cretURL"
 
 CASE="usage errors exit 64"
 run "$D" --sha "$SHA"; eq "$rc" 64
