@@ -108,6 +108,15 @@ eq "$rc" 0
 has "$(printf '%s\n' "$out" | head -1)" ", unconfirmed (1 of 2 polls) when the deadline came"
 eq "$(printf '%s\n' "$out" | sed 1d)" x
 
+CASE="the watchdog dies with every poll: 100 quick --once polls, none waits out --timeout"
+slow=0
+for _ in $(seq 1 100); do
+  s0=$(date +%s)
+  "$QW" --once --timeout 5 -- true >/dev/null 2>&1
+  [ $(($(date +%s) - s0)) -lt 3 ] || slow=$((slow + 1))
+done
+eq "$slow" 0
+
 CASE="bad arguments exit 64"
 run "$QW" --name Bad_Name -- true
 eq "$rc" 64

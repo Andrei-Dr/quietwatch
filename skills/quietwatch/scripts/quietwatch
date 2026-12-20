@@ -149,7 +149,9 @@ poll() {
   dog=$!
   wait "$kid" 2>/dev/null
   r=$?
-  kill -TERM -- "-$dog" 2>/dev/null
+  # KILL, not TERM: a TERM that lands between the watchdog's fork and its trap reset is lost
+  # (bash drops the pending trap), and the wait would sit out the watchdog's whole sleep.
+  kill -KILL -- "-$dog" 2>/dev/null
   wait "$dog" 2>/dev/null
   kid="" dog="" timed_out=0
   [ ! -e "$work/timedout" ] || [ $r -le 128 ] || timed_out=1
