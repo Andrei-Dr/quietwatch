@@ -1,5 +1,61 @@
 #!/usr/bin/env bash
-# tls-expiry: a quietwatch check. Not built yet.
-case ${1-} in -h | --help) echo "usage: tls-expiry (not built yet)"; exit 0 ;; esac
-echo "tls-expiry: not built yet" >&2
-exit 70
+# tls-expiry: a quietwatch check. One TLS handshake; a line when the certificate expires soon.
+set -euo pipefail
+src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
+here=$(cd "$(dirname "$src")" && pwd)
+. "$here/lib/qw.sh"
+. "$here/lib/ops.sh"
+
+usage='usage: tls-expiry --host H [--port 443] [--days 14] [--servername NAME] [--timeout 10]
+Prints "H:P certificate expires <date> (within N days)" when the served certificate expires
+within --days; nothing otherwise. A failed connect or handshake is a failed poll (exit 1):
+reachability is for http-health. SNI defaults to the host (none for an IP address).
+--timeout bounds the handshake (a watchdog: LibreSSL s_client has no connect timeout).'
+
+host='' port=443 days=14 servername='' timeout=10
+while [ $# -gt 0 ]; do
+  case $1 in
+    -h | --help) printf '%s\n' "$usage"; exit 0 ;;
+    --host) ops_val $#; host=$2; shift 2 ;;
+    --port) ops_val $#; ops_uint "$2" || qw_usage "$usage"; port=$2; shift 2 ;;
+    --days) ops_val $#; ops_uint "$2" || qw_usage "$usage"; days=$2; shift 2 ;;
+    --servername) ops_val $#; servername=$2; shift 2 ;;
+    --timeout) ops_val $#; ops_uint "$2" || qw_usage "$usage"; timeout=$2; shift 2 ;;
+    *) qw_usage "$usage" ;;
+  esac
+done
+case $host in '' | -* | *[[:space:]/]*) qw_usage "$usage" ;; esac
+case $servername in -* | *[[:space:]]*) qw_usage "$usage" ;; esac
+ops_need openssl
+
+connect=$host
+case $host in *:*) connect="[$host]" ;; esac
+args=(s_client -connect "$connect:$port")
+if [ -z "$servername" ]; then
+  case $host in
+    *:*) ;; # an IPv6 address: no SNI
+    *[!0-9.]*) servername=$host ;;
+  esac
+fi
+[ -z "$servername" ] || args+=(-servername "$servername")
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/tls-expiry.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+
+rc=0
+ops_bounded "$timeout" openssl "${args[@]}" </dev/null >"$tmp/out" 2>"$tmp/err" || rc=$?
+[ "$rc" -ne 143 ] || qw_die "$host:$port: no TLS answer within ${timeout}s"
+if [ "$rc" -ne 0 ]; then
+  e=$(sed -n '/./{p;q;}' "$tmp/err")
+  qw_die "$host:$port: TLS handshake failed: ${e:-openssl exit $rc}"
+fi
+
+rc=0
+openssl x509 -noout -enddate -checkend $((days * 86400)) <"$tmp/out" >"$tmp/x509" 2>&1 || rc=$?
+end=$(sed -n 's/^notAfter=//p' "$tmp/x509" | tr -s ' ')
+[ -n "$end" ] || qw_die "$host:$port: no certificate in the TLS answer"
+case $rc in
+  0) ;;
+  1) printf '%s:%s certificate expires %s (within %s days)\n' "$host" "$port" "$end" "$days" ;;
+  *) qw_die "$host:$port: openssl x509 exited $rc" ;;
+esac
