@@ -25,23 +25,24 @@ $Q/pg-query --url-env NAME (--sql SQL | --file FILE) [--label TEXT] [--timeout S
 
 ## What runs
 
-psql reads this on stdin (`psql -X -q -A -t -v ON_ERROR_STOP=1 -F ' | ' -f -`):
+One psql session runs four statements, each passed as its own `-c` option (`psql -X -q -A -t -v ON_ERROR_STOP=1 -F ' | ' -c ... -c ... -c ... -c ...`):
 
 ```sql
-BEGIN TRANSACTION READ ONLY;
-SET LOCAL statement_timeout = '15s';
-<your SQL, with one trailing ; stripped>
-;
-ROLLBACK;
+BEGIN TRANSACTION READ ONLY
+SET LOCAL statement_timeout = '15s'
+<your SQL>
+ROLLBACK
 ```
 
+- **One statement, enforced.** One trailing `;` is stripped. Any other `;` exits 64 before psql runs, so `COMMIT; INSERT ...` can't leave the read-only transaction. That includes a `;` inside a string literal or a comment: write a literal semicolon as `chr(59)`.
+- **No psql meta-commands.** SQL that starts with `\` exits 64. psql treats a `-c` string as a meta-command only when it starts with a backslash, so nothing else in the SQL can reach the shell (`\!`) or the file system (`\copy`).
 - `--timeout` (default 15 s) sets the statement timeout. A watchdog also kills psql after the timeout plus the connect timeout plus 10 s, which covers a pooler that queues forever.
 - Everything is in one transaction, so it works through a transaction-mode pooler. `SET LOCAL` never leaks into a pooled session.
-- Give **one statement**. A trailing `-- comment` is fine: the closing `;` is on its own line.
+- The SQL appears in psql's argv (it is not a secret); the URL never does. A trailing `-- comment` is fine.
 
 ## Read-only is a guard, not a boundary
 
-`BEGIN TRANSACTION READ ONLY` stops an accidental write. It does not stop a determined one: SQL that runs `COMMIT;` and then writes leaves the transaction, and functions can have side effects. For real safety, connect as a read-only role:
+The single read-only statement stops an accidental write and the `COMMIT;` escape. It does not stop a function with side effects, which runs fine inside a read-only transaction: `pg_terminate_backend` and `pg_cancel_backend` end other sessions, `dblink_exec` writes through a second connection that is not read-only, and advisory locks block other clients. For real safety, connect as a read-only role:
 
 ```sql
 CREATE ROLE watcher LOGIN PASSWORD '...';
@@ -49,7 +50,7 @@ GRANT pg_read_all_data TO watcher;               -- Postgres 14+; else GRANT SEL
 ALTER ROLE watcher SET default_transaction_read_only = on;
 ```
 
-The SQL is a psql script, so psql backslash commands in it run too. Treat `--sql` and `--file` as code you trust.
+Without superuser or `pg_signal_backend`, and without dblink, such a role can only read.
 
 ## Writing the query
 
@@ -101,3 +102,4 @@ The offline tests fake psql. A check against a real server has to confirm two th
 
 - `-q` suppresses the `BEGIN`, `SET` and `ROLLBACK` command tags, so a quiet query prints nothing.
 - A write fails with `cannot execute ... in a read-only transaction`, which makes the poll fail rather than report.
+- The four `-c` statements share one transaction: inside the query, `current_setting('transaction_read_only')` is `on` and `statement_timeout` is the `--timeout`.
