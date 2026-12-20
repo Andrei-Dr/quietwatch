@@ -236,4 +236,17 @@ has "$err" "HTTP 502"
 eq "$(js .last_check "$ST")" "$T0"
 [ -e "$ST.pending" ] && bad "pending after a failed poll" || ok
 
+CASE="an answer that isn't JSON fails the poll instead of absorbing the thread"
+for th in "$(n assign o/r Issue issues/81 'HTML subject')" "$(n mention o/r Issue issues/82 'HTML comment' '' issues/comments/8201)"; do
+  state0
+  feedat "$D" "$th"
+  c issues/81 '<html>busy</html>'
+  c issues/comments/8201 '<html>busy</html>'
+  run "$M" --state "$ST"
+  [ "$rc" -ne 0 ] && ok || bad "exit 0 on a non-JSON answer"
+  eq "$out" ""
+  eq "$(js .last_check "$ST")" "$T0"
+  [ -e "$ST.pending" ] && bad "pending after a failed poll" || ok
+done
+
 finish
