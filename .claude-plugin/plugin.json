@@ -1,0 +1,12 @@
+{
+  "name": "quietwatch",
+  "description": "Silent pollers: watch a GitHub repo, a deploy window, a health endpoint or anything you can check from a shell, without waking the session until something actually happens.",
+  "author": {
+    "name": "Andrei-Dr",
+    "url": "https://github.com/Andrei-Dr"
+  },
+  "homepage": "https://github.com/Andrei-Dr/quietwatch",
+  "repository": "https://github.com/Andrei-Dr/quietwatch",
+  "license": "MIT",
+  "keywords": ["watcher", "polling", "github", "background", "monitoring"]
+}

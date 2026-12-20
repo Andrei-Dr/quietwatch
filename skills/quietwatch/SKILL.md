@@ -8,7 +8,7 @@ description: Watch anything (a GitHub repo or PR, a deploy window, a health endp
 Every wake pays the whole session context. A watcher therefore never wakes the session for nothing: "watch X hourly" sets the worst-case latency, not a wake cadence. Run a silent poller with Bash `run_in_background`; its exit is the single notification, and it exits only when there is something to act on.
 
 ```bash
-Q=~/.claude/skills/quietwatch/scripts
+Q="${CLAUDE_SKILL_DIR}/scripts"
 $Q/quietwatch [--every SECS] [--fails N] [--for DUR] [--diff] [--once] -- CMD [ARG...]
 ```
 
