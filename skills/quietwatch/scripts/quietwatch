@@ -216,7 +216,22 @@ found() {
   exit 0
 }
 
-fails=0 have_base=0 hits=0 hit_at=""
+# failed PREFIX: the exit-2 report, after $fails failed polls in a row ($why: how the last one failed).
+failed() {
+  last_line="$1$fails failed poll(s) in a row, $why"
+  echo "quietwatch: $last_line:"
+  tail -5 "$work/err"
+  exit 2
+}
+# at_deadline: exit 3 only when the last poll succeeded quietly; a failing watch is no clean window.
+at_deadline() {
+  [ $fails -eq 0 ] || failed "deadline ($dur) reached while polls were failing: "
+  last_line="deadline ($dur) reached with no change"
+  echo "quietwatch: $last_line"
+  exit 3
+}
+
+fails=0 have_base=0 hits=0 hit_at="" why=""
 while :; do
   started=$(qw_now)
   t=$((deadline - $(date +%s)))
@@ -254,19 +269,14 @@ while :; do
   else
     rc=$?
     fails=$((fails + 1))
-    if [ $once -eq 1 ] || [ $fails -ge "$fails_max" ]; then
-      why="last exit $rc"
-      [ $timed_out -eq 0 ] || why="last one outlived --timeout (${t}s)"
-      last_line="$fails failed poll(s) in a row, $why"
-      echo "quietwatch: $fails failed poll(s) in a row, $why:"
-      tail -5 "$work/err"
-      exit 2
-    fi
+    why="last exit $rc"
+    if [ $timed_out -eq 1 ] && [ "$t" -lt "$timeout" ]; then why="last one cut off at the deadline"
+    elif [ $timed_out -eq 1 ]; then why="last one outlived --timeout (${t}s)"; fi
+    [ $once -eq 0 ] && [ $fails -lt "$fails_max" ] || failed ""
   fi
-  if [ "$(date +%s)" -ge "$deadline" ]; then
-    last_line="deadline ($dur) reached with no change"
-    echo "quietwatch: deadline ($dur) reached with no change"
-    exit 3
-  fi
-  nap "$every"
+  [ "$(date +%s)" -lt "$deadline" ] || at_deadline
+  # The interval stops at the deadline: no poll starts after it.
+  left=$((deadline - $(date +%s))) whole=${every%%.*}
+  if [ "${whole:-0}" -lt $left ]; then nap "$every"; else nap "$left"; fi
+  [ "$(date +%s)" -lt "$deadline" ] || at_deadline
 done

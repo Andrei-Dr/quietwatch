@@ -105,10 +105,26 @@ printf '#!/usr/bin/env bash\nsleep 30 &\necho $! >"$1/child"\nwait\n' >"$T/spawn
 chmod +x "$T/spawner"
 elapsed() { echo $(($(date +%s) - t0)); }
 
-CASE="the deadline caps a poll: --for 2 -- sleep 8 ends in about 2 s"
+CASE="the deadline caps a poll: --for 2 -- sleep 8 ends in about 2 s, and a cut-off poll is exit 2"
 t0=$(date +%s)
 run "$QW" --for 2 -- sleep 8
+eq "$rc" 2
+has "$out" "quietwatch: deadline (2) reached while polls were failing: 1 failed poll(s) in a row, last one cut off at the deadline:"
+[ "$(elapsed)" -le 4 ] && ok || bad "took $(elapsed) s"
+
+CASE="a failed last poll ends in exit 2 at the deadline; the interval stops at the deadline"
+t0=$(date +%s)
+run "$QW" --for 2 --every 300 -- bash -c "exit 7"
+eq "$rc" 2
+has "$out" "quietwatch: deadline (2) reached while polls were failing: 1 failed poll(s) in a row, last exit 7:"
+[ "$(elapsed)" -le 4 ] && ok || bad "took $(elapsed) s"
+
+CASE="a quiet last poll ends in exit 3, with no poll after the deadline"
+plan quiet quiet quiet
+t0=$(date +%s)
+run "$QW" --for 2 --every 300 -- "$T/seq" "$T"
 eq "$rc" 3
+eq "$(polls)" 1
 [ "$(elapsed)" -le 4 ] && ok || bad "took $(elapsed) s"
 
 CASE="a poll that outlives --timeout is killed with its process group: exit 2"
