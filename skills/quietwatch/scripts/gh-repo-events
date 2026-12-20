@@ -26,6 +26,7 @@ while [ $# -gt 0 ]; do
     --init) init=1; shift ;;
     --ignore) ignore+=("$2"); shift 2 ;;
     --bots) bots=1; shift ;;
+    -h | --help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "gh-repo-events: unknown argument $1" >&2; exit 64 ;;
   esac
 done

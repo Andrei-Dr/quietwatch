@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# gh-mentions: a quietwatch check. Not built yet.
+case ${1-} in -h | --help) echo "usage: gh-mentions (not built yet)"; exit 0 ;; esac
+echo "gh-mentions: not built yet" >&2
+exit 70

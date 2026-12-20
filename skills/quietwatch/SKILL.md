@@ -1,63 +1,51 @@
 ---
 name: quietwatch
-description: Watch anything (a GitHub repo or PR, a deploy window, a health endpoint, a log, a DB count) without waking the session until something actually happens. Use whenever asked to "watch", "keep an eye on", "monitor", "tell me when", or "set an hourly watcher", and for post-merge deploy watches. Replaces recurring CronCreate / ScheduleWakeup prompts and Monitor heartbeats that wake the session to say "no changes".
+description: Watch a repo, PR, deploy, endpoint, log or DB query without waking the session until something happens. Use for any "watch", "monitor", "tell me when" or hourly-watcher request.
 ---
 
 # quietwatch
 
-Every wake pays the whole session context. A watcher therefore never wakes the session for nothing: "watch X hourly" sets the worst-case latency, not a wake cadence. Run a silent poller with Bash `run_in_background`; its exit is the single notification, and it exits only when there is something to act on.
+Every wake pays the whole session context, so a watcher never wakes the session for nothing: "watch X hourly" sets the worst-case latency, not a wake cadence. Run a silent poller under Bash `run_in_background`. Its exit is the single notification, and it exits only when there is something to act on.
 
 ```bash
-Q="${CLAUDE_SKILL_DIR}/scripts"
-$Q/quietwatch [--every SECS] [--fails N] [--for DUR] [--diff] [--once] -- CMD [ARG...]
+Q="${CLAUDE_SKILL_DIR}/scripts"      # the references call this directory $Q
+$Q/quietwatch --name NAME [--every SECS] [--for DUR] [--confirm N] [--fails N] [--diff] [--once] -- CHECK [ARG...]
+$Q/quietwatch ls                       # every watch: live, orphaned, or how it last exited
 ```
 
 | exit | meaning | next step |
 |---|---|---|
-| 0 | the check reported something (or, with `--diff`, its output changed) | handle it, update the check's state, re-arm |
+| 0 | the check reported something (with `--diff`: its output changed) | handle it, `--ack` the check if it has one, re-arm |
 | 2 | `--fails` polls in a row failed (default 6) | fix the check (auth, network), re-arm |
 | 3 | the `--for` deadline passed quietly (default 7d) | re-arm if still wanted; for a deploy window this means "clean" |
+| 75 | a watch with this `--name` is already running | leave it; don't start a second one |
 
-Defaults: poll every 300 s. `--once` runs one poll and prints the events or "no changes": use it to test a check before arming.
+It polls every 300 s by default. Test a check with `--once` before arming it. A watch's state and its handling contract (`contract.md`: what to do when it fires) live in `~/.claude/quietwatch/NAME/`, never in /tmp.
 
-## Writing a check
+## Checks
 
-- **Event mode (default):** the check prints one line per thing worth acting on and nothing otherwise. It exits non-zero on any failure (`set -euo pipefail`), so a half-failed poll is a failure, never news.
-- **`--diff`:** for snapshot output (a status, a SHA, a count). Keep the output stable: no timestamps.
-- **State lives under `~/.claude/quietwatch/<watch>/`**, never in /tmp (it gets cleared). Keep the handling contract for the watch there too (`contract.md`), so a compacted or new session knows what to do when it fires.
-- **No lost events:** on exit 0 the first line gives the poll's start time. After handling, set the check's `last_check` to that time, not to "now".
-- **Your own actions never wake you:** filter out your own user (`gh-repo-events` does).
+Read the reference for a check before you arm it.
 
-## Recipes
+| check | wakes you when | reference |
+|---|---|---|
+| `gh-repo-events` | a repo gets PRs, pushes, merges, issues, comments or reviews from anyone but you | `references/github.md` |
+| `gh-pr-checks` | CI on a PR or commit finishes | `references/github.md` |
+| `gh-mentions` | someone mentions you, assigns you or asks for your review, in any repo | `references/github.md` |
+| `gh-releases` | a repo publishes a new release | `references/github.md` |
+| `http-health` | a URL stops answering as expected (status, body, latency) | `references/endpoints.md` |
+| `tls-expiry` | a certificate is close to expiring | `references/endpoints.md` |
+| `dns-record` | a DNS record changes or reaches a value | `references/endpoints.md` |
+| `pg-query` | a read-only SQL query returns rows | `references/postgres.md` |
+| `log-classes` | a new class of error shows up in a log | `references/deploys.md` |
+| `dokploy-deploy` | a Dokploy deployment of a commit finishes or fails | `references/deploys.md` |
+| `deploy-window` | anything regresses during a post-deploy window | `references/deploys.md` |
 
-**A GitHub repo** (new PRs, pushes, merges, main moving, issues, comments, reviews by anyone but you):
-
-```bash
-W=~/.claude/quietwatch/<name>
-$Q/gh-repo-events --repo OWNER/REPO --state $W/state.json --init      # once
-$Q/quietwatch --every 300 -- $Q/gh-repo-events --repo OWNER/REPO --state $W/state.json   # run_in_background
-```
-
-Bots (`*[bot]`, `app/*` PR authors) are skipped by default; `--bots` brings them back, and `--ignore LOGIN` (repeatable) skips another author. Comments, issues and reviews skip you too, but PR heads do not: someone else pushing to your PR still wakes you.
-
-After handling, write the PR heads and main you actually handled into `state.json` (a push that landed during your review must still wake you) and set `last_check` to the poll start time.
-
-**A deploy window** (wake on the first regression, or once at the end):
-
-```bash
-$Q/quietwatch --every 120 --for 35m -- $W/deploy-check    # run_in_background
-```
-
-`deploy-check` prints a line only on a regression: health not 200, a new error class in the logs, an error rate over its baseline. Exit 3 means the window was clean: report "shipped clean" with the numbers.
-
-**A health endpoint:**
-
-```bash
-$Q/quietwatch --every 60 --for 30m -- sh -c 'c=$(curl -s -o /dev/null -w "%{http_code}" https://HOST/healthz); [ "$c" = 200 ] || echo "healthz $c"'
-```
+To write your own check, or for the `--ack` protocol, secrets and metrics, read `references/writing-checks.md`. To name, list, stop or hand off watches, read `references/managing-watches.md`.
 
 ## Never
 
 - A recurring CronCreate / ScheduleWakeup prompt whose usual answer is "no changes".
 - A Monitor for a long watch: it expires after 30 minutes at most, and every re-arm is a wake.
 - Watch tools, state or contracts in /tmp.
+- A secret in a check's arguments: pass the name of an environment variable instead (`--url-env`, `--token-env`).
+- Marking events handled by editing a state file by hand: use the check's `--ack`.

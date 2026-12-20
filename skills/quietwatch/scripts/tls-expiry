@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# tls-expiry: a quietwatch check. Not built yet.
+case ${1-} in -h | --help) echo "usage: tls-expiry (not built yet)"; exit 0 ;; esac
+echo "tls-expiry: not built yet" >&2
+exit 70

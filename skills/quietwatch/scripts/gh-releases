@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# gh-releases: a quietwatch check. Not built yet.
+case ${1-} in -h | --help) echo "usage: gh-releases (not built yet)"; exit 0 ;; esac
+echo "gh-releases: not built yet" >&2
+exit 70

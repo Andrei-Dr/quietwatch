@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# dokploy-deploy: a quietwatch check. Not built yet.
+case ${1-} in -h | --help) echo "usage: dokploy-deploy (not built yet)"; exit 0 ;; esac
+echo "dokploy-deploy: not built yet" >&2
+exit 70

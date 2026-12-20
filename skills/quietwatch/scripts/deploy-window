@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# deploy-window: a quietwatch check. Not built yet.
+case ${1-} in -h | --help) echo "usage: deploy-window (not built yet)"; exit 0 ;; esac
+echo "deploy-window: not built yet" >&2
+exit 70
