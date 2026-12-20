@@ -42,3 +42,17 @@ gh_moved_by_me() {
 
 # gh_enc NAME: NAME with each /-separated part URL-encoded, for a branch in a path or query.
 gh_enc() { jq -rn --arg s "$1" '$s | split("/") | map(@uri) | join("/")'; }
+
+# gh_dated RAW FALLBACK: split a `gh api -i` response (one header block per page with
+# --paginate). Sets gh_body to the bodies and gh_date to the first Date header as a UTC
+# timestamp: GitHub's clock, so a cursor never depends on the local one. FALLBACK when
+# there is no usable Date header.
+gh_dated() {
+  local r d
+  r=$(tr -d '\r' <<<"$1")
+  d=$(awk 'tolower($0) ~ /^date: / { sub(/^[^:]*: */, ""); print; exit }' <<<"$r")
+  gh_date=$(jq -rn --arg d "$d" '$d | strptime("%a, %d %b %Y %H:%M:%S GMT") | mktime | todate' 2>/dev/null) || gh_date=""
+  [ -n "$gh_date" ] || gh_date=$2
+  # shellcheck disable=SC2034 # gh_date and gh_body are its outputs
+  gh_body=$(awk '/^HTTP\/[0-9.]+ [0-9]+/ { h = 1; next } h && /^$/ { h = 0; next } !h' <<<"$r")
+}

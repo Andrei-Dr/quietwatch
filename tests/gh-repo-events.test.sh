@@ -239,6 +239,16 @@ has "$(ghcalls | grep 'pulls/1/reviews')" "--paginate"
 eq "$(js '.prs | has("4")' "$ST.pending")" false
 rm -f "$ST.pending"
 
+CASE="last_check comes from GitHub's Date header"
+base
+state0
+ghfix 'api user' "$(printf 'HTTP/2.0 200 OK\r\nDate: Mon, 02 Feb 2026 03:04:05 GMT\r\nContent-Type: application/json\r\n\r\n{"login":"me"}')"
+run "$G" --repo $R --state "$ST"
+eq "$rc" 0
+eq "$out" ""
+eq "$(js .last_check "$ST")" "2026-02-02T03:04:05Z"
+has "$(ghcalls | head -1)" "api -i user"
+
 CASE="branch names are URL-encoded in the refs and activity calls"
 base
 prs

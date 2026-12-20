@@ -49,8 +49,13 @@ if [ $mode = ack ]; then
   exit 0
 fi
 
-start=$(qw_now) # before the first API call: the next last_check
-me=$(gh api user --jq .login)
+t0=$(qw_now) # the fallback when GitHub sends no Date header
+raw=$(gh api -i user)
+gh_dated "$raw" "$t0"
+# shellcheck disable=SC2154 # gh_date and gh_body are set by gh_dated (lib/github.sh)
+start=$gh_date # GitHub's clock at the first API call: the next last_check
+# shellcheck disable=SC2154
+me=$(jq -r .login <<<"$gh_body")
 skip=$(jq -cn --arg me "$me" '$ARGS.positional + [$me]' --args ${ignore[@]+"${ignore[@]}"})
 others=$(jq -c --arg me "$me" 'map(select(. != $me))' <<<"$skip")
 # keep(skip): the login is not listed, and is not a bot unless --bots was given.
