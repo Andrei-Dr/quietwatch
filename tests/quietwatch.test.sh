@@ -229,7 +229,8 @@ plan quiet
 w10=$!
 bg="$bg $w10"
 waitfor "$H/w10/.run/lstart"
-eq "$(cat "$H/w10/.run/lstart")" "$(ps -o lstart= -p "$w10")"
+eq "$(cat "$H/w10/.run/lstart")" "$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$w10")"
+has "$(row "$(TZ=Asia/Tokyo LC_ALL=C "$QW" ls)" w10)" " live "
 "$QW" stop w10 >/dev/null
 
 CASE="stop kills the running check's whole process group"

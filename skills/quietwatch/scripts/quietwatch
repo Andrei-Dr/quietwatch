@@ -36,7 +36,7 @@ usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' 
 rd() { cat "$1" 2>/dev/null; }
 valid_name() { case $1 in '' | [![:lower:][:digit:]]* | *[![:lower:][:digit:]._-]*) return 1 ;; esac; }
 alive() { case $1 in '' | *[!0-9]*) return 1 ;; esac; ps -p "$1" >/dev/null 2>&1; }
-lstart() { ps -o lstart= -p "$1" 2>/dev/null; }
+lstart() { LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null; } # the same text from any shell
 # is_qw NAME PID [LSTART]: PID is alive, runs quietwatch --name NAME, and started at LSTART
 # (when recorded), so a recycled pid or another process never passes.
 is_qw() {
