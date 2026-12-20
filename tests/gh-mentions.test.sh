@@ -94,7 +94,7 @@ state0
 page() { printf "HTTP/2.0 200 OK\r\nDate: %s\r\nContent-Type: application/json\r\n\r\n%s" "$1" "$2"; }
 ghfix "api notifications" "$(page "Mon, 02 Feb 2026 03:04:05 GMT" "[$(n mention o/r Issue issues/1 One)]")
 $(page "Mon, 02 Feb 2026 03:04:06 GMT" "[$(n assign o/r Issue issues/2 Two)]")"
-run "$M" --state "$ST"
+run env -u LC_ALL LC_TIME="$(foreign_locale)" "$M" --state "$ST" # any LC_TIME
 eq "$rc" 0
 eq "$out" "mention o/r #1: One
 assign o/r #2: Two"

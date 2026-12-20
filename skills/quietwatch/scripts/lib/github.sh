@@ -46,12 +46,17 @@ gh_enc() { jq -rn --arg s "$1" '$s | split("/") | map(@uri) | join("/")'; }
 # gh_dated RAW FALLBACK: split a `gh api -i` response (one header block per page with
 # --paginate). Sets gh_body to the bodies and gh_date to the first Date header as a UTC
 # timestamp: GitHub's clock, so a cursor never depends on the local one. FALLBACK when
-# there is no usable Date header.
+# there is no usable Date header. The header (IMF-fixdate, "Mon, 02 Feb 2026 03:04:05 GMT")
+# is parsed by hand: jq's strptime follows LC_TIME, and fails on non-English month names.
 gh_dated() {
   local r d
   r=$(tr -d '\r' <<<"$1")
   d=$(awk 'tolower($0) ~ /^date: / { sub(/^[^:]*: */, ""); print; exit }' <<<"$r")
-  gh_date=$(jq -rn --arg d "$d" '$d | strptime("%a, %d %b %Y %H:%M:%S GMT") | mktime | todate' 2>/dev/null) || gh_date=""
+  gh_date=$(jq -rn --arg d "$d" '$d
+    | capture("^[A-Z][a-z]{2}, (?<d>[0-9]{2}) (?<m>[A-Z][a-z]{2}) (?<y>[0-9]{4}) (?<t>[0-9]{2}:[0-9]{2}:[0-9]{2}) GMT$")
+    | {Jan: "01", Feb: "02", Mar: "03", Apr: "04", May: "05", Jun: "06",
+       Jul: "07", Aug: "08", Sep: "09", Oct: "10", Nov: "11", Dec: "12"}[.m] as $m
+    | select($m != null) | "\(.y)-\($m)-\(.d)T\(.t)Z"' 2>/dev/null) || gh_date=""
   [ -n "$gh_date" ] || gh_date=$2
   # shellcheck disable=SC2034 # gh_date and gh_body are its outputs
   gh_body=$(awk '/^HTTP\/[0-9.]+ [0-9]+/ { h = 1; next } h && /^$/ { h = 0; next } !h' <<<"$r")

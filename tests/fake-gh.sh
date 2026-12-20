@@ -20,6 +20,8 @@ ghfix() {
 }
 gh404() { ghfix "$1" '{"message":"Not Found","status":"404"}' 1 "gh: Not Found (HTTP 404)"; }
 gh403() { ghfix "$1" '{"message":"Forbidden","status":"403"}' 1 "gh: Forbidden (HTTP 403)"; }
+# foreign_locale: an installed locale with non-English day and month names, or "" when none is.
+foreign_locale() { locale -a 2>/dev/null | grep -m1 -E "^(de_DE|fr_FR|ro_RO|es_ES|it_IT)\.(UTF-8|utf8)\$"; }
 # ghnext REQUEST STDOUT: a one-shot response, served once before the ghfix one (which must exist).
 ghnext() { printf "%s\n" "$2" >"$GHFIX/$(ghkey "$1").next"; }
 ghreset() { rm -rf "$GHFIX" && mkdir -p "$GHFIX"; }
