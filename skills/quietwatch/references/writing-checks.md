@@ -45,6 +45,7 @@ Target bash 3.2 (macOS `/bin/bash`) and both BSD and GNU tools.
 - Bound every network call: `curl --max-time`, `PGCONNECT_TIMEOUT`, `dig +time=N +tries=N`. quietwatch also kills a poll that outlives its `--timeout` and counts it as failed, which is the only bound on tools like `gh`.
 - Start curl with `-q` so `~/.curlrc` can't change the result.
 - Expand a possibly empty array as `${a[@]+"${a[@]}"}` under `set -u`.
+- A cleanup trap checks `qw_in_main` before it removes anything: a child killed right after its fork (a watchdog, when the command ends fast) runs the parent's traps under bash 5, with the parent's `$$` and, briefly, its `BASHPID`. `qw_tmp` does this for you.
 
 ## Helpers
 
@@ -52,6 +53,7 @@ Source the shared helpers from a script in `$Q` (this resolves symlinks to the s
 
 ```bash
 src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *) src=$(dirname "$src")/$l ;; esac; done
+# shellcheck source-path=SCRIPTDIR source=lib/qw.sh
 . "$(cd "$(dirname "$src")" && pwd)/lib/qw.sh"
 ```
 
@@ -62,6 +64,8 @@ src=$0; while [ -L "$src" ]; do l=$(readlink "$src"); case $l in /*) src=$l ;; *
 | `qw_now` | the UTC time, `2026-01-02T03:04:05Z` |
 | `qw_utc EPOCH` | that epoch time in UTC, same format |
 | `qw_secs DUR` | `90`, `5m`, `2h`, `7d` in seconds |
+| `qw_tmp` | set `$tmp` to a new scratch dir, removed at exit by the script only |
+| `qw_in_main` | true in the script itself, false in a forked child |
 | `qw_secret NAME` | the value of environment variable NAME; exit 64 if unset |
 | `qw_curl_header NAME VALUE ARGS...` | curl with a header that never reaches argv |
 | `qw_write FILE` | write stdin to FILE atomically; an empty write is refused and FILE kept |
