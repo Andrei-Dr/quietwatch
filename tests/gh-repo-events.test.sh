@@ -209,13 +209,13 @@ ghfix "api repos/$R/issues" '[
  {"number":11,"title":"Mine","user":{"login":"me"},"created_at":"2026-02-01T00:00:00Z"},
  {"number":12,"title":"A PR","pull_request":{},"user":{"login":"erin"},"created_at":"2026-02-01T00:00:00Z"}]'
 ghfix "api repos/$R/issues/comments" '[
- {"issue_url":"https://api.github.com/repos/o/r/issues/9","user":{"login":"erin"},"updated_at":"2026-02-02T00:00:00Z"},
- {"issue_url":"https://api.github.com/repos/o/r/issues/9","user":{"login":"me"},"updated_at":"2026-02-02T00:00:00Z"},
- {"issue_url":"https://api.github.com/repos/o/r/issues/9","user":{"login":"helper[bot]"},"updated_at":"2026-02-02T00:00:00Z"}]'
-ghfix "api repos/$R/pulls/comments" '[{"pull_request_url":"https://api.github.com/repos/o/r/pulls/1","user":{"login":"erin"}}]'
+ {"id":71,"issue_url":"https://api.github.com/repos/o/r/issues/9","user":{"login":"erin"},"updated_at":"2026-02-02T00:00:00Z"},
+ {"id":72,"issue_url":"https://api.github.com/repos/o/r/issues/9","user":{"login":"me"},"updated_at":"2026-02-02T00:00:00Z"},
+ {"id":73,"issue_url":"https://api.github.com/repos/o/r/issues/9","user":{"login":"helper[bot]"},"updated_at":"2026-02-02T00:00:00Z"}]'
+ghfix "api repos/$R/pulls/comments" '[{"id":81,"pull_request_url":"https://api.github.com/repos/o/r/pulls/1","user":{"login":"erin"},"updated_at":"2026-02-02T00:00:00Z"}]'
 ghfix "api repos/$R/pulls/1/reviews" '[
- {"user":{"login":"erin"},"state":"APPROVED","submitted_at":"2026-02-03T00:00:00Z"},
- {"user":{"login":"erin"},"state":"COMMENTED","submitted_at":"2025-12-03T00:00:00Z"}]'
+ {"id":91,"user":{"login":"erin"},"state":"APPROVED","submitted_at":"2026-02-03T00:00:00Z"},
+ {"id":92,"user":{"login":"erin"},"state":"COMMENTED","submitted_at":"2025-12-03T00:00:00Z"}]'
 run "$G" --repo $R --state "$ST"
 eq "$out" "new issue #9 by erin: Bug
 comment on #9 by erin at 2026-02-02T00:00:00Z
@@ -229,8 +229,8 @@ state0
 prs "$(pr 1 "$A1" bob feat-a)" "$(pr 2 "$B1" carol b2 o 2025-12-15T00:00:00Z)" "$(pr 4 "$D1" app/dependabot)"
 feeds 1
 ghfix "api repos/$R/pulls/4/reviews" '[
- {"user":{"login":"erin"},"state":"APPROVED","submitted_at":"2026-02-03T00:00:00Z"},
- {"user":{"login":"ci[bot]"},"state":"COMMENTED","submitted_at":"2026-02-03T00:00:00Z"}]'
+ {"id":93,"user":{"login":"erin"},"state":"APPROVED","submitted_at":"2026-02-03T00:00:00Z"},
+ {"id":94,"user":{"login":"ci[bot]"},"state":"COMMENTED","submitted_at":"2026-02-03T00:00:00Z"}]'
 run "$G" --repo $R --state "$ST"
 eq "$rc" 0
 eq "$out" "review on PR #4 by erin: APPROVED"
@@ -239,15 +239,55 @@ has "$(ghcalls | grep 'pulls/1/reviews')" "--paginate"
 eq "$(js '.prs | has("4")' "$ST.pending")" false
 rm -f "$ST.pending"
 
-CASE="last_check comes from GitHub's Date header"
+CASE="last_check is GitHub's Date header minus 120 s"
 base
 state0
-ghfix 'api user' "$(printf 'HTTP/2.0 200 OK\r\nDate: Mon, 02 Feb 2026 03:04:05 GMT\r\nContent-Type: application/json\r\n\r\n{"login":"me"}')"
+# user DATE: `gh api -i user` answering at DATE.
+user() { ghfix 'api user' "$(printf 'HTTP/2.0 200 OK\r\nDate: %s\r\nContent-Type: application/json\r\n\r\n{"login":"me"}' "$1")"; }
+user "Mon, 02 Feb 2026 03:04:05 GMT"
 run env -u LC_ALL LC_TIME="$(foreign_locale)" "$G" --repo $R --state "$ST" # any LC_TIME
 eq "$rc" 0
 eq "$out" ""
-eq "$(js .last_check "$ST")" "2026-02-02T03:04:05Z"
+eq "$(js .last_check "$ST")" "2026-02-02T03:02:05Z"
 has "$(ghcalls | head -1)" "api -i user"
+
+CASE="an event that shows up late inside the 120 s window reports; one already reported does not"
+base
+state0
+user "Mon, 02 Feb 2026 03:04:05 GMT"
+cmt() { printf '{"id":%s,"issue_url":"https://api.github.com/repos/o/r/issues/9","user":{"login":"erin"},"updated_at":"%s"}' "$1" "$2"; }
+ghfix "api repos/$R/issues" '[{"number":9,"title":"Bug","user":{"login":"erin"},"created_at":"2026-02-02T03:03:00Z"}]'
+ghfix "api repos/$R/issues/comments" "[$(cmt 7 2026-02-02T03:03:30Z)]"
+run "$G" --repo $R --state "$ST"
+eq "$out" "new issue #9 by erin: Bug
+comment on #9 by erin at 2026-02-02T03:03:30Z"
+eq "$(js '.seen | keys | join(" ")' "$ST.pending")" "comment:7:2026-02-02T03:03:30Z issue:9"
+"$G" --repo $R --state "$ST" --ack 2>/dev/null
+# the next poll: comment 8, stamped before the last Date header, only now shows up
+user "Mon, 02 Feb 2026 03:05:05 GMT"
+ghfix "api repos/$R/issues/comments" "[$(cmt 7 2026-02-02T03:03:30Z),$(cmt 8 2026-02-02T03:04:00Z)]"
+run "$G" --repo $R --state "$ST"
+eq "$out" "comment on #9 by erin at 2026-02-02T03:04:00Z"
+"$G" --repo $R --state "$ST" --ack 2>/dev/null
+run "$G" --repo $R --state "$ST"
+eq "$out" ""
+# keys older than the cursor are pruned
+user "Mon, 02 Feb 2026 03:10:00 GMT"
+ghfix "api repos/$R/issues" '[]'
+ghfix "api repos/$R/issues/comments" '[]'
+run "$G" --repo $R --state "$ST"
+eq "$out" ""
+eq "$(js '.seen | length' "$ST")" 0
+eq "$(js .last_check "$ST")" "2026-02-02T03:08:00Z"
+
+CASE="a state without seen is read as an empty seen"
+base
+state0
+ghfix "api repos/$R/issues" '[{"number":9,"title":"Bug","user":{"login":"erin"},"created_at":"2026-02-01T00:00:00Z"}]'
+run "$G" --repo $R --state "$ST"
+eq "$rc" 0
+eq "$out" "new issue #9 by erin: Bug"
+rm -f "$ST.pending"
 
 CASE="branch names are URL-encoded in the refs and activity calls"
 base

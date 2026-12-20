@@ -5,8 +5,10 @@
 # Usage: gh-repo-events --repo OWNER/REPO... --state FILE|DIR [--branch NAME]...
 #                       [--ignore LOGIN]... [--bots] [--init | --ack]
 #   State (JSON): {"prs": {"<n>": {"head": "<sha>"}}, "main": "<sha>",
-#     "branches": {"<name>": "<sha>"}, "last_check": "<UTC ISO>"}. Other keys, and other
-#     fields in a PR entry, are kept. "main" holds the default branch head, whatever its name.
+#     "branches": {"<name>": "<sha>"}, "last_check": "<UTC ISO>", "seen": {"<key>": "<UTC ISO>"}}.
+#     Other keys, and other fields in a PR entry, are kept. "main" holds the default branch head,
+#     whatever its name. last_check is GitHub's clock minus 120 s (its lists lag behind writes);
+#     seen holds the issue, comment, review comment and review keys reported since then.
 #   A poll that reports writes FILE.pending; run --ack once the lines are handled to apply
 #   it. A quiet poll writes FILE. A missing FILE is initialized silently.
 #   --init writes the state from the repo as it is now.
@@ -53,20 +55,22 @@ t0=$(qw_now) # the fallback when GitHub sends no Date header
 raw=$(gh api -i user)
 gh_dated "$raw" "$t0"
 # shellcheck disable=SC2154 # gh_date and gh_body are set by gh_dated (lib/github.sh)
-start=$gh_date # GitHub's clock at the first API call: the next last_check
+start=$gh_date # GitHub's clock at the first API call
 # shellcheck disable=SC2154
 me=$(jq -r .login <<<"$gh_body")
+cursor=$(jq -rn --arg s "$start" '$s | fromdateiso8601 - 120 | todate') # the next last_check
 skip=$(jq -cn --arg me "$me" '$ARGS.positional + [$me]' --args ${ignore[@]+"${ignore[@]}"})
 others=$(jq -c --arg me "$me" 'map(select(. != $me))' <<<"$skip")
 # keep(skip): the login is not listed, and is not a bot unless --bots was given.
 def_keep="def keep(\$s): . as \$l | (\$s | index(\$l)) == null and ($bots == 1 or ((\$l | endswith(\"[bot]\")) or (\$l | startswith(\"app/\")) | not));"
-keep="keep($skip)"
 # The new state: open PRs (each keeping its other fields), the heads, the poll start.
 merge='.prs as $o | .prs = ($prs | map((.number | tostring) as $n | {key: $n, value: (($o[$n] // {}) + {head: .headRefOid})}) | from_entries)
   | .main = $main | (if $br == {} then . else .branches = ((.branches // {}) + $br) end) | .last_check = $now'
 
 out=""
 add() { [ -z "$1" ] || out+="$1"$'\n'; }
+# ev [JQ-ARGS] FILTER: pages (gh --paginate) to compact event rows; FILTER sees $since and $skip.
+ev() { jq -c --arg since "$since" --argjson skip "$skip" "${@:1:$#-1}" "$def_keep ${!#}"; }
 # head_of BRANCH: its head sha, or "" when it does not exist (matching-refs is a prefix match).
 head_of() {
   gh api "repos/$repo/git/matching-refs/heads/$(gh_enc "$1")" | jq -r --arg r "refs/heads/$1" '.[] | select(.ref == $r) | .object.sha'
@@ -80,7 +84,7 @@ mine() {
 }
 
 poll_repo() {
-  local old def all prs cur bjson b sha x since known rows row kind n was hr by new ev
+  local old def all prs cur bjson b sha x since known rows row kind n was hr by new ev evs seen
   out="" old='{}'
   [ ! -s "$file" ] || old=$(cat "$file")
   def=$(gh api "repos/$repo" --jq .default_branch)
@@ -136,28 +140,32 @@ poll_repo() {
     if [ -n "$sha" ]; then add "$b moved to ${sha:0:7}"; else add "$b deleted"; fi
   done
 
-  x=$(gh api "repos/$repo/issues?state=all&since=$since&per_page=100" --jq \
-    "$def_keep .[] | select(.pull_request == null and .created_at > \"$since\" and (.user.login | $keep))
-     | \"new issue #\(.number) by \(.user.login): \(.title)\"")
-  add "$x"
-  x=$(gh api "repos/$repo/issues/comments?since=$since&per_page=100" --jq \
-    "$def_keep .[] | select(.user.login | $keep)
-     | \"comment on #\(.issue_url | split(\"/\") | last) by \(.user.login) at \(.updated_at)\"")
-  add "$x"
-  x=$(gh api "repos/$repo/pulls/comments?since=$since&per_page=100" --jq \
-    "$def_keep .[] | select(.user.login | $keep)
-     | \"review comment on PR #\(.pull_request_url | split(\"/\") | last) by \(.user.login)\"")
-  add "$x"
+  # Events, as {k: key, ts: time, line}. last_check trails GitHub's clock by 120 s, because its
+  # lists lag behind writes; "seen" holds the keys already reported inside that window.
+  evs=$(gh api --paginate "repos/$repo/issues?state=all&since=$since&per_page=100" | ev '
+    .[] | select(.pull_request == null and .created_at >= $since and (.user.login | keep($skip)))
+    | {k: "issue:\(.number)", ts: .created_at, line: "new issue #\(.number) by \(.user.login): \(.title)"}')
+  evs+=$'\n'$(gh api --paginate "repos/$repo/issues/comments?since=$since&per_page=100" | ev '
+    .[] | select(.user.login | keep($skip)) | {k: "comment:\(.id):\(.updated_at)", ts: .updated_at,
+      line: "comment on #\(.issue_url | split("/") | last) by \(.user.login) at \(.updated_at)"}')
+  evs+=$'\n'$(gh api --paginate "repos/$repo/pulls/comments?since=$since&per_page=100" | ev '
+    .[] | select(.user.login | keep($skip)) | {k: "review_comment:\(.id):\(.updated_at)", ts: .updated_at,
+      line: "review comment on PR #\(.pull_request_url | split("/") | last) by \(.user.login)"}')
   # A review updates its PR, so only PRs updated since last_check can have a new one. Bot PRs
   # too: a person approving a bot's PR is news; the reviewer is what gets filtered.
-  for n in $(jq -r --arg s "$since" '.[] | select(.updatedAt > $s) | .number' <<<"$all"); do
-    x=$(gh api --paginate "repos/$repo/pulls/$n/reviews?per_page=100" --jq \
-      "$def_keep .[] | select(.submitted_at > \"$since\" and (.user.login | $keep))
-       | \"review on PR #$n by \(.user.login): \(.state)\"")
-    add "$x"
+  for n in $(jq -r --arg s "$since" '.[] | select(.updatedAt >= $s) | .number' <<<"$all"); do
+    evs+=$'\n'$(gh api --paginate "repos/$repo/pulls/$n/reviews?per_page=100" | ev --arg n "$n" '
+      .[] | select(.submitted_at >= $since and (.user.login | keep($skip)))
+      | {k: "review:\(.id)", ts: .submitted_at, line: "review on PR #\($n) by \(.user.login): \(.state)"}')
   done
+  seen=$(jq -c --argjson seen "$(jq -c '.seen // {}' <<<"$old")" --arg cur "$cursor" -s '
+    reduce .[] as $e ({lines: [], seen: $seen};
+      if .seen[$e.k] then . else .lines += [$e.line] | .seen[$e.k] = $e.ts end)
+    | .seen |= with_entries(select(.value >= $cur))' <<<"$evs")
+  add "$(jq -r '.lines[]' <<<"$seen")"
 
-  new=$(jq --argjson prs "$prs" --arg main "$cur" --argjson br "$bjson" --arg now "$start" "$merge" <<<"$old")
+  new=$(jq --argjson prs "$prs" --arg main "$cur" --argjson br "$bjson" --arg now "$cursor" \
+    --argjson seen "$(jq -c .seen <<<"$seen")" "$merge"' | .seen = $seen' <<<"$old")
   ev=0
   [ -z "$out" ] || ev=1
   printf '%s\n' "$new" | qw_save_state "$file" "$ev"
