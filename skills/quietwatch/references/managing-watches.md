@@ -61,7 +61,7 @@ $Q/quietwatch stop NAME
 It sends TERM to the watch's process, after checking that the process really is that watch (its command line and start time), and waits up to 5 s. The watch then kills its running check with the check's whole process group.
 
 - **Exit codes:** 0 when the watch stopped; 1 when it was not running, or was still running after 5 s.
-- **Stopping a dead watch** clears its stale `.run` and still exits 1. A stale `.run` is renamed aside before it is deleted, so it can never remove the lock of a watch that took it over meanwhile.
+- **Stopping a dead watch** clears its stale `.run` and still exits 1. A stale `.run` is renamed aside before it is deleted, so it can never remove the lock of a watch that took it over meanwhile. If that lock changed hands and another starter has taken the name by then, it stays in `.run.stale.PID.N` and stderr says so: two watches may run under the name, so check `ls` and stop one.
 - **Stopping one of your own watches wakes you:** the session that armed it gets its exit (143) as a notification. That wake is expected; ignore it.
 
 ## Re-arm after a compaction or in a new session

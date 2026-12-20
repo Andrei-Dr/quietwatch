@@ -326,6 +326,33 @@ run "$QW" --name w17 --every 0.1 --for 0s -- true
 eq "$rc" 3
 [ "$(elapsed)" -ge 4 ] && ok || bad "took only $(elapsed) s"
 
+CASE="a lock that changed hands during a takeover and cannot be given back is reported"
+# A fake mv, on PATH for this run only: on the first swap of .run aside, the lock changes hands
+# just before it, and a third starter takes the name just after.
+mkdir -p "$T/mvbin" "$H/w18/.run"
+cat >"$T/mvbin/mv" <<EOF
+#!/usr/bin/env bash
+case "\$1|\$2" in
+  */.run\|*/.run.stale.*)
+    if [ ! -e "$T/mv-once" ]; then
+      : >"$T/mv-once"
+      echo 424242 >"\$1/pid"
+      $(command -v mv) "\$1" "\$2" || exit
+      mkdir "\$1" && echo 434343 >"\$1/pid"
+      exit 0
+    fi ;;
+esac
+exec $(command -v mv) "\$@"
+EOF
+chmod +x "$T/mvbin/mv"
+deadpid >"$H/w18/.run/pid"
+PATH=$T/mvbin:$PATH run "$QW" --name w18 --every 0.1 --for 0s -- true
+eq "$rc" 3
+has "$err" "w18: the lock of pid 424242 could not be put back; it is in $H/w18/.run.stale."
+ls -d "$H"/w18/.run.stale.* >/dev/null 2>&1 && ok || bad "the moved lock is gone"
+eq "$(cat "$H"/w18/.run.stale.*/pid)" 424242
+rm -rf "$H"/w18/.run.stale.*
+
 CASE="a stale lock is moved aside and nothing is left behind"
 ls -a "$H/w2" | grep -q stale && bad "a stale lock dir was left" || ok
 

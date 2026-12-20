@@ -26,13 +26,20 @@ is_qw() {
   esac
   [ -z "${3-}" ] || [ "$(pstart "$2")" = "$3" ]
 }
-# clear_stale RUN PID: move a stale lock aside (rename is atomic), then delete it. A lock that
-# no longer holds PID changed hands meanwhile: it is put back. Returns 0 when RUN is cleared.
+# clear_stale RUN PID: move a stale lock aside (rename is atomic, to a name not in use, so mv never
+# nests it), then delete it. A lock that no longer holds PID changed hands meanwhile: it is put
+# back. If another starter took RUN in between, it stays aside and is reported on stderr, never
+# hidden. Returns 0 when RUN is cleared.
 clear_stale() {
-  local aside=$1.stale.$$
+  local n=0 aside held w=${1%/.run}
+  while aside=$1.stale.$$.$n && [ -e "$aside" ]; do n=$((n + 1)); done
   mv "$1" "$aside" 2>/dev/null || return 0
-  if [ "$(rd "$aside/pid")" = "$2" ]; then rm -rf "$aside"; return 0; fi
-  [ -e "$1" ] || mv "$aside" "$1"
+  held=$(rd "$aside/pid")
+  if [ "$held" = "$2" ]; then rm -rf "$aside"; return 0; fi
+  [ -e "$1" ] || mv "$aside" "$1" 2>/dev/null
+  [ ! -d "$1/${aside##*/}" ] || mv "$1/${aside##*/}" "$aside" # it nested in a new RUN: back out
+  [ ! -e "$aside" ] ||
+    echo "quietwatch: ${w##*/}: the lock of pid ${held:-unknown} could not be put back; it is in $aside, and two watches may run under this name (see quietwatch ls)" >&2
   return 1
 }
 row() { printf '%-24s %-11s %-7s %-21s %-6s %s\n' "$@"; }
