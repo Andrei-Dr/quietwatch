@@ -1,6 +1,6 @@
 # quietwatch
 
-Silent pollers for AI coding agents, built as a [Claude Code](https://docs.claude.com/en/docs/claude-code) skill. Watch a GitHub repo, a deploy window, a health endpoint, or anything you can check from a shell, without waking the agent's session until something actually happens.
+Silent pollers for AI coding agents, packaged as a [Claude Code](https://docs.claude.com/en/docs/claude-code) plugin. Watch a GitHub repo, a deploy window, a health endpoint, or anything you can check from a shell, without waking the agent's session until something actually happens.
 
 ## Why
 
@@ -8,20 +8,26 @@ An agent session pays for its whole context every time it wakes. A recurring "ch
 
 ## Install
 
-```bash
-git clone https://github.com/Andrei-Dr/quietwatch ~/.claude/skills/quietwatch
+In Claude Code:
+
 ```
+/plugin marketplace add Andrei-Dr/quietwatch
+/plugin install quietwatch@quietwatch
+```
+
+Or from a shell: `claude plugin marketplace add Andrei-Dr/quietwatch && claude plugin install quietwatch@quietwatch`.
 
 Requires bash and `jq`. `gh-repo-events` also needs an authenticated [`gh`](https://cli.github.com/).
 
 ## Use
 
+Ask Claude to watch something ("watch this repo and wake me when Adam pushes", "watch the deploy for 30 minutes"); the skill tells it how. Under the hood:
+
 ```bash
-Q=~/.claude/skills/quietwatch/scripts
-$Q/quietwatch [--every SECS] [--fails N] [--for DUR] [--diff] [--once] -- CMD [ARG...]
+quietwatch [--every SECS] [--fails N] [--for DUR] [--diff] [--once] -- CMD [ARG...]
 ```
 
-Run it as a background job (in Claude Code: Bash with `run_in_background`). The check `CMD` prints one line per thing worth acting on and nothing otherwise.
+It runs as a background job (in Claude Code: Bash with `run_in_background`). The check `CMD` prints one line per thing worth acting on and nothing otherwise.
 
 | exit | meaning |
 |---|---|
@@ -29,15 +35,14 @@ Run it as a background job (in Claude Code: Bash with `run_in_background`). The 
 | 2 | `--fails` polls in a row failed (default 6) |
 | 3 | the `--for` deadline passed with no change (default 7d) |
 
-Watch a GitHub repo for new PRs, pushes, merges, main moving, new issues, comments and reviews by anyone but you:
+`gh-repo-events` is a ready-made check for one GitHub repo: new PRs, pushes, merges, main moving, new issues, comments and reviews, by anyone but you (bots are skipped unless `--bots`).
 
 ```bash
-W=~/.claude/quietwatch/my-repo
-$Q/gh-repo-events --repo OWNER/REPO --state $W/state.json --init
-$Q/quietwatch --every 300 -- $Q/gh-repo-events --repo OWNER/REPO --state $W/state.json
+gh-repo-events --repo OWNER/REPO --state ~/.claude/quietwatch/my-repo/state.json --init
+quietwatch --every 300 -- gh-repo-events --repo OWNER/REPO --state ~/.claude/quietwatch/my-repo/state.json
 ```
 
-[SKILL.md](SKILL.md) has the full rules and more recipes (deploy windows, health endpoints).
+Both scripts live in `skills/quietwatch/scripts/`. [SKILL.md](skills/quietwatch/SKILL.md) has the full rules and more recipes (deploy windows, health endpoints).
 
 ## License
 
