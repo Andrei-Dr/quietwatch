@@ -19,7 +19,8 @@
 #     --fails failures in a row (default 6) end the watch: exit 2, stderr tail printed.
 #   --timeout: a poll that runs longer (default 600 s, and never past the deadline)
 #     is killed with its whole process group and counts as a failed poll.
-#   --for: deadline, default 7d (units s m h d). Reached quietly: exit 3.
+#   --for: deadline, default 7d (units s m h d). Reached with the last poll quiet: exit 3;
+#     reached while polls are failing: exit 2.
 #   --every: poll interval in seconds (a positive number), default 300.
 #   --once: one poll; prints the events, or "no changes"; exits. Skips the registry.
 #   --name NAME ([a-z0-9][a-z0-9._-]*): register the watch in
